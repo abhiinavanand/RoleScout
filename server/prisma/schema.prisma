@@ -152,6 +152,7 @@ model JobSearch {
   query     String
   location  String?
   filters   Json
+  resultJobIds String[] @default([])
   createdAt DateTime @default(now())
   processingStatus ProcessingStatus @default(PENDING)
   processingStartedAt DateTime?

@@ -56,6 +56,15 @@ export class JobRepository {
     ]).then(([jobs, total]) => ({ jobs, total }));
   }
 
+  async findSearchResults(resultJobIds: string[], page: number, limit: number): Promise<{ jobs: Job[]; total: number }> {
+    const ids = resultJobIds.slice((page - 1) * limit, page * limit);
+    if (!ids.length) return { jobs: [], total: resultJobIds.length };
+
+    const jobs = await this.database.job.findMany({ where: { id: { in: ids } } });
+    const jobsById = new Map(jobs.map((job) => [job.id, job]));
+    return { jobs: ids.flatMap((id) => jobsById.get(id) ?? []), total: resultJobIds.length };
+  }
+
   findById(id: string): Promise<Job | null> {
     return this.database.job.findUnique({ where: { id } });
   }
@@ -80,19 +89,19 @@ export class JobRepository {
     return this.database.jobSearch.update({ where: { id }, data: { processingStatus: "PROCESSING", processingStartedAt: new Date(), processingErrorCode: null } });
   }
 
-  markSearchCompleted(id: string): Promise<JobSearch> {
-    return this.database.jobSearch.update({ where: { id }, data: { processingStatus: "COMPLETED", processingCompletedAt: new Date(), processingFailedAt: null, processingErrorCode: null } });
+  markSearchCompleted(id: string, resultJobIds: string[]): Promise<JobSearch> {
+    return this.database.jobSearch.update({ where: { id }, data: { resultJobIds, processingStatus: "COMPLETED", processingCompletedAt: new Date(), processingFailedAt: null, processingErrorCode: null } });
   }
 
   markSearchFailed(id: string, errorCode: string): Promise<JobSearch> {
     return this.database.jobSearch.update({ where: { id }, data: { processingStatus: "FAILED", processingFailedAt: new Date(), processingErrorCode: errorCode } });
   }
 
-  listSearches(userId: string): Promise<JobSearch[]> {
-    return this.database.jobSearch.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 50 });
+  listSearches(userId: string): Promise<Array<Omit<JobSearch, "resultJobIds">>> {
+    return this.database.jobSearch.findMany({ omit: { resultJobIds: true }, where: { userId }, orderBy: { createdAt: "desc" }, take: 50 });
   }
 
-  deleteSearch(id: string, userId: string): Promise<JobSearch | null> {
-    return this.database.jobSearch.deleteMany({ where: { id, userId } }).then((result) => result.count ? this.database.jobSearch.findUnique({ where: { id } }) : null);
+  deleteSearch(id: string, userId: string): Promise<boolean> {
+    return this.database.jobSearch.deleteMany({ where: { id, userId } }).then((result) => result.count > 0);
   }
 }

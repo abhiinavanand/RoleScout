@@ -12,6 +12,7 @@ export const jobSearchSchema = z.object({
 });
 
 export const persistedJobFiltersSchema = z.object({
+  searchId: z.string().min(1).max(100).optional(),
   keyword: z.string().trim().max(200).optional(),
   location: z.string().trim().max(200).optional(),
   workplaceType: z.string().trim().max(50).optional(),

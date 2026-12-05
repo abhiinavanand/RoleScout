@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { canonicalLocations, type CanonicalLocation, findCanonicalLocation } from "../features/jobs/canonical-locations";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type FocusEvent } from "react";
+import { canonicalLocations, type CanonicalLocation } from "../features/jobs/canonical-locations";
 
 type Props = {
   value: CanonicalLocation | undefined;
@@ -13,15 +13,11 @@ export function LocationCombobox({ value, onChange, error }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [inputValue, setInputValue] = useState(value?.city ?? "");
   const [open, setOpen] = useState(false);
-  const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const suggestions = canonicalLocations.filter((location) => {
     const query = inputValue.trim().toLowerCase();
     return !query || location.canonicalName.toLowerCase().includes(query);
   });
-
-  useEffect(() => {
-    setInputValue(value?.city ?? "");
-  }, [value]);
 
   useEffect(() => {
     function closeOnOutsideClick(event: MouseEvent) {
@@ -35,7 +31,7 @@ export function LocationCombobox({ value, onChange, error }: Props) {
     onChange(location);
     setInputValue(location.city);
     setOpen(false);
-    setHighlightedIndex(0);
+    setHighlightedIndex(-1);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -43,26 +39,38 @@ export function LocationCombobox({ value, onChange, error }: Props) {
       setOpen(false);
       return;
     }
-    if (!open || !suggestions.length) return;
+    if (!suggestions.length) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
+      setOpen(true);
       setHighlightedIndex((index) => (index + 1) % suggestions.length);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setHighlightedIndex((index) => (index - 1 + suggestions.length) % suggestions.length);
-    } else if (event.key === "Enter") {
+      setOpen(true);
+      setHighlightedIndex((index) => index <= 0 ? suggestions.length - 1 : index - 1);
+    } else if (event.key === "Enter" && open && suggestions[highlightedIndex]) {
       event.preventDefault();
       selectLocation(suggestions[highlightedIndex]);
     }
   }
 
-  return <div className="combobox" ref={containerRef}>
+  useEffect(() => {
+    if (open && highlightedIndex >= 0) document.getElementById(`${listId}-${highlightedIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, highlightedIndex, listId]);
+
+  function closeOnBlur(event: FocusEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }
+
+  return <div className="combobox" ref={containerRef} onBlur={closeOnBlur}>
     <label htmlFor={inputId}>Location</label>
     <input
       id={inputId}
       role="combobox"
       aria-autocomplete="list"
-      aria-controls={listId}
+      aria-controls={open ? listId : undefined}
+      aria-required="true"
+      aria-describedby={error ? `${inputId}-error` : undefined}
       aria-expanded={open}
       aria-activedescendant={open && suggestions[highlightedIndex] ? `${listId}-${highlightedIndex}` : undefined}
       aria-invalid={Boolean(error)}
@@ -70,10 +78,10 @@ export function LocationCombobox({ value, onChange, error }: Props) {
       onChange={(event) => {
         setInputValue(event.target.value);
         onChange(undefined);
-        setHighlightedIndex(0);
+        setHighlightedIndex(-1);
         setOpen(true);
       }}
-      onFocus={() => setOpen(true)}
+      onFocus={() => { setOpen(true); setHighlightedIndex(-1); }}
       onKeyDown={onKeyDown}
       placeholder="Choose a location"
       autoComplete="off"
@@ -85,16 +93,10 @@ export function LocationCombobox({ value, onChange, error }: Props) {
         role="option"
         aria-selected={value?.canonicalName === location.canonicalName}
         className={index === highlightedIndex ? "highlighted" : ""}
-        onMouseDown={(event) => {
-          event.preventDefault();
-          selectLocation(location);
-        }}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => selectLocation(location)}
       >{location.city}<span>{location.state}, {location.country}</span></li>) : <li className="combobox-empty">No matching locations</li>}
     </ul>}
     {error && <p className="form-error" id={`${inputId}-error`}>{error}</p>}
   </div>;
-}
-
-export function locationFromValue(value: string | null): CanonicalLocation | undefined {
-  return findCanonicalLocation(value);
 }

@@ -5,6 +5,7 @@ import type { JobSearchProvider } from "./providers/job-search/job-search-provid
 describe("critical workflow integration boundaries", () => {
   it("creates, processes, normalizes, and completes a queued job search", async () => {
     const statuses: string[] = [];
+    const resultIds: string[] = [];
     const repository = {
       createSearch: async () => ({ id: "search-1", processingStatus: "PENDING" }),
       findSearchById: async () => ({
@@ -21,7 +22,8 @@ describe("critical workflow integration boundaries", () => {
         ...job,
         id: `job-${index}`,
       })),
-      markSearchCompleted: async () => {
+      markSearchCompleted: async (_id: string, ids: string[]) => {
+        resultIds.push(...ids);
         statuses.push("COMPLETED");
         return {};
       },
@@ -44,6 +46,7 @@ describe("critical workflow integration boundaries", () => {
     const result = await new JobSearchService(repository, provider).process("search-1");
 
     expect(statuses).toEqual(["PROCESSING", "COMPLETED"]);
+    expect(resultIds).toEqual(["job-0"]);
     expect(result.jobs).toHaveLength(1);
     expect(result.jobs[0].title).toBe("Backend Developer");
   });

@@ -25,6 +25,26 @@ const serpApiResponseSchema = z.object({
   serpapi_pagination: z.object({ next: z.string().url().optional() }).optional(),
 }).passthrough();
 
+const employmentTerms: Record<string, string> = {
+  FULL_TIME: "full-time",
+  PART_TIME: "part-time",
+  CONTRACTOR: "contract",
+  INTERN: "internship",
+};
+
+const experienceTerms: Record<string, string> = {
+  ENTRY_LEVEL: "entry level",
+  MID_LEVEL: "mid level",
+  SENIOR_LEVEL: "senior",
+};
+
+const schedules: Record<string, RegExp> = {
+  FULL_TIME: /\bfull[- ]time\b/i,
+  PART_TIME: /\bpart[- ]time\b/i,
+  CONTRACTOR: /\bcontract(?:or)?\b/i,
+  INTERN: /\bintern(?:ship)?\b/i,
+};
+
 export class SerpApiJobSearchProvider implements JobSearchProvider {
   readonly source = "serpapi-google-jobs";
 
@@ -59,9 +79,15 @@ export class SerpApiJobSearchProvider implements JobSearchProvider {
     if (!this.apiKey) {
       throw new AppError(503, "JOB_PROVIDER_NOT_CONFIGURED", "Job search is not configured. Add a job provider API key.");
     }
+    const schedule = params.employmentType && Object.hasOwn(schedules, params.employmentType) ? schedules[params.employmentType] : undefined;
+    const query = [
+      params.query,
+      params.employmentType && Object.hasOwn(employmentTerms, params.employmentType) && employmentTerms[params.employmentType],
+      params.experienceLevel && Object.hasOwn(experienceTerms, params.experienceLevel) && experienceTerms[params.experienceLevel],
+    ].filter(Boolean).join(" ");
     const searchParams = new URLSearchParams({
       engine: "google_jobs",
-      q: params.query,
+      q: query,
       api_key: this.apiKey,
       start: String((params.page - 1) * params.limit),
     });
@@ -131,7 +157,7 @@ export class SerpApiJobSearchProvider implements JobSearchProvider {
         location: job.location,
         description: job.description,
         employmentType: job.detected_extensions?.schedule_type,
-        workplaceType: job.detected_extensions?.work_from_home ? "Remote" : undefined,
+        workplaceType: job.detected_extensions?.work_from_home || /^(remote|work from home)$/i.test(job.location?.trim() ?? "") ? "Remote" : undefined,
         postedAt: job.detected_extensions?.posted_at,
         sourceUrl: job.related_links?.find((link) => link.link)?.link,
         rawData: {
@@ -141,7 +167,10 @@ export class SerpApiJobSearchProvider implements JobSearchProvider {
           extensions: job.extensions,
         },
       };
-    });
+    }).filter((job) =>
+      (!params.remote || job.workplaceType === "Remote") &&
+      (!schedule || schedule.test(job.employmentType ?? "")),
+    );
     return { jobs, hasNextPage: Boolean(parsedResponse.serpapi_pagination?.next) };
   }
 }

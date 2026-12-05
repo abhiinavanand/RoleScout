@@ -48,10 +48,19 @@ export const getSearchStatus: RequestHandler = async (request, response, next) =
   }
 };
 
+async function listSearchResults(searchId: string, userId: string | undefined, page: number, limit: number) {
+  if (!userId) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
+  const search = await repository.findSearchForUser(searchId, userId);
+  if (!search) throw new AppError(404, "SEARCH_NOT_FOUND", "Search history entry not found.");
+  return repository.findSearchResults(search.resultJobIds, page, limit);
+}
+
 export const listJobs: RequestHandler = async (request, response, next) => {
   try {
     const filters = persistedJobFiltersSchema.parse(request.query);
-    const result = await repository.findMany(filters);
+    const result = filters.searchId
+      ? await listSearchResults(filters.searchId, request.user?.id, filters.page, filters.limit)
+      : await repository.findMany(filters);
     response.json({ success: true, data: { jobs: result.jobs.map(publicJob), pagination: { page: filters.page, limit: filters.limit, total: result.total, hasNextPage: filters.page * filters.limit < result.total } } });
   } catch (error) {
     next(error);
