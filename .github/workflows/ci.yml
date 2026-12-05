@@ -8,6 +8,8 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://rolescout:rolescout@localhost:5432/rolescout
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,7 +24,6 @@ jobs:
       - run: npm test --workspace server
         env:
           NODE_ENV: test
-          DATABASE_URL: postgresql://rolescout:rolescout@localhost:5432/rolescout
           REDIS_URL: redis://localhost:6379
           AUTH_SECRET: ci-only-secret-that-is-long-enough-for-tests
           CLIENT_URL: http://localhost:5173

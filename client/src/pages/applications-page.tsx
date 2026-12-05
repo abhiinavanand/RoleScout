@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as applicationsApi from "../api/applications";
 import { ApplicationEditForm } from "../components/application-edit-form";
 import type { Job } from "../api/jobs";
+
+type ApplicationInput = Partial<Pick<applicationsApi.Application, "status" | "appliedAt" | "notes">>;
 
 const labels: Record<applicationsApi.ApplicationStatus, string> = {
   SAVED: "Saved",
@@ -15,54 +17,125 @@ const labels: Record<applicationsApi.ApplicationStatus, string> = {
   WITHDRAWN: "Withdrawn",
 };
 
-function displayJob(job: Job) {
-  return <><h3>{job.title}</h3><p><strong>{job.companyName}</strong>{job.location ? ` · ${job.location}` : ""}</p></>;
+function JobHeading({ job }: { job: Job }) {
+  return <>
+    <h4><Link to={`/jobs/${job.id}`}>{job.title}</Link></h4>
+    <p className="muted">{job.companyName}{job.location ? ` · ${job.location}` : ""}</p>
+  </>;
 }
 
 export function ApplicationsPage() {
   const client = useQueryClient();
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
   const applications = useQuery({ queryKey: ["applications"], queryFn: () => applicationsApi.listApplications() });
   const savedJobs = useQuery({ queryKey: ["saved-jobs"], queryFn: applicationsApi.listSavedJobs });
+
+  function refreshTracker() {
+    return Promise.all([
+      client.invalidateQueries({ queryKey: ["applications"] }),
+      client.invalidateQueries({ queryKey: ["saved-jobs"] }),
+      client.invalidateQueries({ queryKey: ["recommendations"] }),
+    ]);
+  }
+
   const update = useMutation({
-    mutationFn: ({ id, input }: { id: string; input: Partial<Pick<applicationsApi.Application, "status" | "appliedAt" | "notes">> }) => applicationsApi.updateApplication(id, input),
-    onSuccess: () => {
+    mutationFn: ({ id, input }: { id: string; input: ApplicationInput }) => applicationsApi.updateApplication(id, input),
+    onSuccess: async ({ application }) => {
+      await refreshTracker();
       setEditingId(null);
-      client.invalidateQueries({ queryKey: ["applications"] });
+      setAnnouncement(`Updated ${application.job.title}. Current stage: ${labels[application.status]}.`);
     },
   });
   const remove = useMutation({
     mutationFn: applicationsApi.deleteApplication,
-    onSuccess: () => client.invalidateQueries({ queryKey: ["applications"] }),
+    onSuccess: async () => {
+      await refreshTracker();
+      setAnnouncement("Application deleted.");
+    },
   });
   const track = useMutation({
     mutationFn: (jobId: string) => applicationsApi.createApplication({ jobId, status: "SAVED", appliedAt: null, notes: null }),
-    onSuccess: () => {
-      client.invalidateQueries({ queryKey: ["applications"] });
-      client.invalidateQueries({ queryKey: ["saved-jobs"] });
+    onSuccess: async ({ application }) => {
+      await refreshTracker();
+      setAnnouncement(`Tracking ${application.job.title}.`);
     },
   });
-  const applicationItems = applications.data?.items ?? [];
-  const trackedJobIds = useMemo(() => new Set(applicationItems.map((item) => item.job.id)), [applicationItems]);
-  const untrackedSavedJobs = (savedJobs.data?.items ?? []).filter((item) => !trackedJobIds.has(item.job.id));
-  const hasLoadedData = applications.isSuccess && savedJobs.isSuccess;
-  const hasAnyData = applicationItems.length > 0 || (savedJobs.data?.items.length ?? 0) > 0;
 
-  return <main className="dashboard">
-    <p className="eyebrow">Application tracker</p>
+  const items = applications.data?.items ?? [];
+  const trackedJobIds = new Set(items.map((item) => item.job.id));
+  const untrackedSavedJobs = (savedJobs.data?.items ?? []).filter((item) => !trackedJobIds.has(item.job.id));
+  const loaded = applications.isSuccess && savedJobs.isSuccess;
+  const hasAnyData = items.length > 0 || untrackedSavedJobs.length > 0;
+
+  return <main id="main-content" tabIndex={-1} className="dashboard">
     <h1>Application tracker</h1>
-    <p className="lead">Track where your applications stand. RoleScout never submits applications for you.</p>
-    {hasLoadedData && <p className="tracker-summary">Saved jobs needing action: <strong>{untrackedSavedJobs.length}</strong></p>}
-    {(applications.isLoading || savedJobs.isLoading) && <p className="muted">Loading your tracker...</p>}
-    {(applications.error || savedJobs.error) && <div className="error-state" role="alert"><p>Couldn't load your tracker.</p><button className="secondary-button" onClick={() => { void applications.refetch(); void savedJobs.refetch(); }}>Retry</button></div>}
-    {hasLoadedData && <section className="saved-jobs-section" aria-labelledby="saved-jobs-heading">
-      <div className="section-heading"><div><p className="eyebrow">Next steps</p><h2 id="saved-jobs-heading">Saved jobs</h2></div><span className="muted">{untrackedSavedJobs.length} ready to track</span></div>
-      {untrackedSavedJobs.length === 0 ? <p className="compact-empty">No saved jobs need tracking.</p> :       <div className="saved-job-grid">{untrackedSavedJobs.map((savedJob) => <article className="saved-job-card" key={savedJob.id}><p className="status-label">Saved</p>{displayJob(savedJob.job)}<div className="application-card-actions"><button className="primary-button" onClick={() => track.mutate(savedJob.job.id)} disabled={track.isPending}>{track.isPending ? "Tracking..." : "Track application"}</button><Link className="secondary-button" to={`/jobs/${savedJob.job.id}`}>View job</Link></div>{track.error && <p className="form-error" role="alert">Could not track this job. Please try again.</p>}</article>)}</div>}
+    <p className="sr-only" role="status">{announcement}</p>
+    <p className="lead">Review saved jobs and update your progress as applications move through the pipeline.</p>
+    {(applications.isPending || savedJobs.isPending) && <p className="muted" role="status">Loading your tracker…</p>}
+    {(applications.error || savedJobs.error) && <div className="error-state" role="alert">
+      <p>Couldn't load your tracker.</p>
+      <button className="secondary-button" onClick={() => { void applications.refetch(); void savedJobs.refetch(); }}>Retry</button>
+    </div>}
+    {loaded && !hasAnyData && <div className="empty-panel">
+      <h2>No jobs tracked yet</h2><p>Save a job to add it to your tracker.</p><Link className="primary-button" to="/jobs">Find jobs</Link>
+    </div>}
+    {loaded && hasAnyData && <section className="saved-jobs-section" aria-labelledby="saved-jobs-heading">
+      <div className="section-heading">
+        <h2 id="saved-jobs-heading">Saved jobs</h2><span className="muted">{untrackedSavedJobs.length} ready to track</span>
+      </div>
+      {!untrackedSavedJobs.length ? <p className="compact-empty">No saved jobs are waiting to be tracked.</p> :
+        <div className="saved-job-grid">{untrackedSavedJobs.map(({ id, job }) => <article className="saved-job-card" key={id}>
+          <div><h3><Link to={`/jobs/${job.id}`}>{job.title}</Link></h3><p className="muted">{job.companyName}{job.location ? ` · ${job.location}` : ""}</p></div>
+          <button className="primary-button" onClick={() => track.mutate(job.id)} disabled={track.isPending}>
+            {track.isPending && track.variables === job.id ? "Tracking…" : "Track application"}
+          </button>
+          {track.isError && track.variables === job.id && <p className="form-error" role="alert">Couldn't track this job. Try again.</p>}
+        </article>)}</div>}
     </section>}
-    {hasLoadedData && !hasAnyData && <div className="empty-panel"><h2>No jobs tracked yet</h2><p>Save jobs you are interested in, then track applications when you apply.</p><Link className="primary-button" to="/jobs">Find jobs</Link></div>}
-    {hasLoadedData && <section aria-labelledby="pipeline-heading"><div className="section-heading pipeline-heading"><div><p className="eyebrow">Progress</p><h2 id="pipeline-heading">Application pipeline</h2></div></div><div className="application-board">{applicationsApi.statuses.map((status) => {
-      const statusItems = applicationItems.filter((item) => item.status === status);
-      return <section className="application-column" key={status}><h2>{labels[status]} <span>{statusItems.length}</span></h2>{statusItems.length === 0 ? <p className="compact-empty">Nothing here yet</p> : statusItems.map((item) => <article className="application-card" key={item.id}>{displayJob(item.job)}<p className="status-label">{labels[item.status]}</p>{item.appliedAt && <p className="muted">Applied {new Date(item.appliedAt).toLocaleDateString()}</p>}{item.notes && <p className="application-notes">{item.notes}</p>}{editingId === item.id ? <ApplicationEditForm application={item} onSave={(input) => update.mutate({ id: item.id, input })} onCancel={() => setEditingId(null)} isSaving={update.isPending} error={update.error} /> : <><select aria-label={`Status for ${item.job.title}`} value={item.status} onChange={(event) => update.mutate({ id: item.id, input: { status: event.target.value as applicationsApi.ApplicationStatus } })} disabled={update.isPending}>{applicationsApi.statuses.map((option) => <option key={option} value={option}>{labels[option]}</option>)}</select><div className="application-card-actions"><Link to={`/jobs/${item.job.id}`}>View job</Link><button className="button-link" onClick={() => setEditingId(item.id)}>Edit</button><button className="button-link" onClick={() => remove.mutate(item.id)} disabled={remove.isPending}>Delete</button></div></>}{remove.error && <p className="form-error" role="alert">Could not delete this application.</p>}</article>)}</section>;
-    })}</div></section>}
+    {loaded && hasAnyData && <section aria-labelledby="pipeline-heading">
+      <div className="section-heading pipeline-heading">
+        <h2 id="pipeline-heading">Application pipeline</h2><span className="muted">{applications.data.total} tracked</span>
+      </div>
+      {applications.data.total > items.length && <p className="muted">Showing the latest {items.length} applications.</p>}
+      <div className="application-board">{applicationsApi.statuses.map((status) => {
+        const statusItems = items.filter((item) => item.status === status);
+        return <section className="application-column" key={status}>
+          <h3>{labels[status]} <span aria-label={`${statusItems.length} applications`}>{statusItems.length}</span></h3>
+          {!statusItems.length && <p className="compact-empty">No applications</p>}
+          {statusItems.map((item) => {
+            const editing = editingId === item.id;
+            const updateError = update.isError && update.variables.id === item.id ? update.error : undefined;
+            return <article className="application-card" key={item.id}>
+              <JobHeading job={item.job} />
+              {item.appliedAt && <p className="muted">Applied {new Date(item.appliedAt).toLocaleDateString(undefined, { timeZone: "UTC" })}</p>}
+              {item.notes && !editing && <p className="application-notes">{item.notes}</p>}
+              {editing ? <ApplicationEditForm application={item}
+                onSave={(input) => update.mutate({ id: item.id, input })}
+                onCancel={() => { setEditingId(null); update.reset(); }}
+                isSaving={update.isPending} error={updateError} /> : <>
+                <label>Move to stage
+                  <select value={item.status} aria-label={`Status for ${item.job.title}`} disabled={update.isPending}
+                    onChange={(event) => {
+                      const next = applicationsApi.statuses.find((option) => option === event.target.value);
+                      if (next) update.mutate({ id: item.id, input: { status: next } });
+                    }}>
+                    {applicationsApi.statuses.map((option) => <option key={option} value={option}>{labels[option]}</option>)}
+                  </select>
+                </label>
+                <div className="application-card-actions">
+                  <button className="button-link" disabled={update.isPending} onClick={() => { update.reset(); setEditingId(item.id); }}>Edit details</button>
+                  <button className="button-link" onClick={() => remove.mutate(item.id)} disabled={remove.isPending || update.isPending}>
+                    {remove.isPending && remove.variables === item.id ? "Deleting…" : "Delete"}
+                  </button>
+                </div>
+                {updateError && <p className="form-error" role="alert">Couldn't update this application. Try again.</p>}
+              </>}
+              {remove.isError && remove.variables === item.id && <p className="form-error" role="alert">Couldn't delete this application. Try again.</p>}
+            </article>;
+          })}
+        </section>;
+      })}</div>
+    </section>}
   </main>;
 }

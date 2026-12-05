@@ -1,0 +1,1 @@
+ALTER TABLE "JobSearch" ADD COLUMN "resultJobIds" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];

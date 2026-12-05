@@ -12,7 +12,7 @@ type JobSearchRepository = {
   findSearchById: (id: string) => Promise<{ id: string; query: string; location: string | null; filters: Prisma.JsonValue } | null>;
   markSearchProcessing: (id: string) => Promise<unknown>;
   upsertMany: (jobs: NormalizedJob[]) => Promise<Array<{ id: string; title: string; jobUrl: string }>>;
-  markSearchCompleted: (id: string) => Promise<unknown>;
+  markSearchCompleted: (id: string, resultJobIds: string[]) => Promise<unknown>;
 };
 
 export class JobSearchService {
@@ -45,7 +45,7 @@ export class JobSearchService {
     const providerResult = await this.provider.searchJobs(plannedSearch);
     const normalizedJobs = deduplicateJobs(providerResult.jobs.map((job) => normalizeProviderJob(job, this.provider.source)).filter((job) => job.jobUrl));
     const jobs = await this.repository.upsertMany(normalizedJobs);
-    await this.repository.markSearchCompleted(searchId);
+    await this.repository.markSearchCompleted(searchId, [...new Set(jobs.map((job) => job.id))]);
     return { jobs, page: plannedSearch.page, limit: plannedSearch.limit, hasNextPage: providerResult.hasNextPage };
   }
 }

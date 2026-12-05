@@ -52,6 +52,36 @@ describe("SerpApiJobSearchProvider", () => {
     vi.unstubAllGlobals();
   });
 
+  it("includes selected job terms and excludes results outside strict filters", async () => {
+    const posting = { title: "Backend engineer", apply_options: [{ link: "https://example.com/apply" }] };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      jobs_results: [
+        { ...posting, job_id: "match", location: "Remote", detected_extensions: { schedule_type: "Contractor" } },
+        { ...posting, job_id: "onsite", location: "Pune", detected_extensions: { schedule_type: "Contractor" } },
+        { ...posting, job_id: "part-time", location: "Remote", detected_extensions: { schedule_type: "Part-time" } },
+        { ...posting, job_id: "unknown", location: "Remote" },
+      ],
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const result = await new SerpApiJobSearchProvider("test-key").searchJobs({
+        query: "backend",
+        location: "Pune, Maharashtra, India",
+        remote: true,
+        employmentType: "CONTRACTOR",
+        experienceLevel: "SENIOR_LEVEL",
+        page: 1,
+        limit: 20,
+      });
+      const request = new URL(fetchMock.mock.calls[0][0] as string);
+      expect(request.searchParams.get("q")).toBe("backend contract senior");
+      expect(request.searchParams.get("location")).toBe("Pune, Maharashtra, India");
+      expect(result.jobs.map((job) => job.externalId)).toEqual(["match"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("maps provider failures to safe application errors", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("rate limited", { status: 429 }));
     vi.stubGlobal("fetch", fetchMock);

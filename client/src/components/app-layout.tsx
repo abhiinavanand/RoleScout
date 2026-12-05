@@ -1,9 +1,55 @@
+import { useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../features/auth/auth-context";
+
+const workspaceLinks = [
+  ["/dashboard", "Dashboard"],
+  ["/jobs", "Jobs"],
+  ["/recommendations", "Recommendations"],
+  ["/applications", "Applications"],
+  ["/analytics", "Analytics"],
+  ["/searches", "Search history"],
+];
+const profileLinks = [["/resume", "Resume"], ["/profile", "Profile"]];
 
 export function AppLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  async function handleLogout() { await logout(); navigate("/login"); }
-  return <div className="app-shell"><aside className="sidebar"><Link className="brand" to="/dashboard">RoleScout</Link><p className="sidebar-label">Workspace</p><nav><NavLink to="/dashboard">Dashboard</NavLink><NavLink to="/jobs">Jobs</NavLink><NavLink to="/recommendations">Recommendations</NavLink><NavLink to="/applications">Applications</NavLink><NavLink to="/analytics">Analytics</NavLink><NavLink to="/searches">Searches</NavLink></nav><p className="sidebar-label">Profile</p><nav><NavLink to="/resume">Resume</NavLink><NavLink to="/profile">Profile</NavLink></nav><div className="sidebar-footer"><span>{user?.name}</span><button className="button-link" onClick={handleLogout}>Log out</button></div></aside><header className="mobile-topbar"><Link className="brand" to="/dashboard">RoleScout</Link><nav className="mobile-nav"><NavLink to="/jobs">Jobs</NavLink><NavLink to="/recommendations">Rec.</NavLink><NavLink to="/applications">Apps</NavLink><NavLink to="/profile">Profile</NavLink></nav><button className="button-link" onClick={handleLogout}>Log out</button></header><Outlet /></div>;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
+
+  async function handleLogout() {
+    setSigningOut(true);
+    setSignOutError(false);
+    try {
+      await logout();
+      navigate("/login", { replace: true });
+    } catch {
+      setSignOutError(true);
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  return <div className="app-shell">
+    <a className="skip-link" href="#main-content">Skip to content</a>
+    <aside className="sidebar">
+      <Link className="brand" to="/dashboard" onClick={() => setMenuOpen(false)}><span className="brand-mark" aria-hidden="true">R</span>RoleScout</Link>
+      <button className="secondary-button nav-toggle" type="button" aria-controls="site-nav" aria-expanded={menuOpen}
+        onClick={() => setMenuOpen((open) => !open)}>Menu</button>
+      <nav id="site-nav" className="site-nav" aria-label="Main navigation" data-open={menuOpen}>
+        {workspaceLinks.map(([path, label]) => <NavLink key={path} to={path} onClick={() => setMenuOpen(false)}>{label}</NavLink>)}
+        {profileLinks.map(([path, label]) => <NavLink key={path} to={path} onClick={() => setMenuOpen(false)}>{label}</NavLink>)}
+      </nav>
+      <div className="sidebar-footer">
+        <span>{user?.name}</span>
+        <button className="button-link" onClick={() => void handleLogout()} disabled={signingOut}>
+          {signingOut ? "Signing out…" : "Log out"}
+        </button>
+        {signOutError && <p className="form-error" role="alert">Couldn’t log out. Try again.</p>}
+      </div>
+    </aside>
+    <Outlet />
+  </div>;
 }
