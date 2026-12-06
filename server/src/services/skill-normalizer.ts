@@ -12,6 +12,8 @@ const canonicalSkills = new Map<string, string>([
   ["typescript", "TypeScript"],
   ["js", "JavaScript"],
   ["javascript", "JavaScript"],
+  ["rest apis", "REST"],
+  ["rest api", "REST"],
 ]);
 
 export function normalizeSkill(skill: string): string {

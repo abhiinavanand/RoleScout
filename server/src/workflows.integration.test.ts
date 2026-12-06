@@ -12,18 +12,18 @@ describe("critical workflow integration boundaries", () => {
         query: "Backend Developer",
         location: "Bangalore",
         filters: { remote: false, page: 1, limit: 20 },
+        processingStatus: "PROCESSING",
       }),
-      markSearchProcessing: async () => {
+      claimSearch: async () => {
         statuses.push("PROCESSING");
-        return {};
+        return true;
       },
-      upsertMany: async (jobs: Array<{ title: string; jobUrl: string }>) => jobs.map((job, index) => ({
-        ...job,
-        id: `job-${index}`,
-      })),
-      markSearchCompleted: async () => {
+      markSearchFailedIfClaimed: async () => false,
+      releaseSearchClaim: async () => false,
+      findSearchResults: async () => ({ jobs: [] }),
+      completeSearch: async (_searchId: string, _attemptId: string, jobs: Array<{ title: string; jobUrl: string }>) => {
         statuses.push("COMPLETED");
-        return {};
+        return jobs.map((job, index) => ({ ...job, id: `job-${index}` }));
       },
     };
     const provider: JobSearchProvider = {

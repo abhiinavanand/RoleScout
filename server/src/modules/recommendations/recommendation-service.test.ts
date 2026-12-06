@@ -9,7 +9,7 @@ const profile = {
 };
 
 function job(id: string, title: string, postedAt: Date | null = null) {
-  return { id, title, location: "Raipur", workplaceType: "onsite", employmentType: "full-time", description: "2 years experience. Node.js.", salaryMin: null, salaryMax: null, salaryCurrency: null, rawData: null, postedAt };
+  return { id, title, companyName: "Example Co", jobUrl: `https://example.com/jobs/${id}`, location: "Raipur", workplaceType: "onsite", employmentType: "full-time", description: "2 years experience. Node.js.", salaryMin: null, salaryMax: null, salaryCurrency: null, rawData: null, postedAt };
 }
 
 function service() {
@@ -40,5 +40,22 @@ describe("RecommendationService", () => {
     const empty = new RecommendationService({ getProfile: vi.fn().mockResolvedValue(profile) }, { listForRecommendations: vi.fn().mockResolvedValue([]) }, { listJobIdsForUser: vi.fn() }, { listStatusesForUser: vi.fn() });
     await expect(empty.listForUser("user_1", 1, 20)).resolves.toMatchObject({ recommendations: [], total: 0, totalPages: 0 });
     await expect(service().listForUser("user_1", 2, 1)).resolves.toMatchObject({ page: 2, pageSize: 1, total: 2, recommendations: [{ job: { id: "job_2" } }] });
+  });
+
+  it("hides repeated persisted vacancies but keeps distinct URLs with the same title", async () => {
+    const repeated = [
+      { ...job("a", "Backend Developer"), jobUrl: "https://example.com/jobs/42?utm_source=search" },
+      { ...job("b", "Backend Developer"), jobUrl: "https://example.com/jobs/42?utm_source=other" },
+      { ...job("c", "Backend Developer"), jobUrl: "https://example.com/jobs/43" },
+    ];
+    const matching = new RecommendationService(
+      { getProfile: vi.fn().mockResolvedValue(profile) },
+      { listForRecommendations: vi.fn().mockResolvedValue(repeated) },
+      { listJobIdsForUser: vi.fn().mockResolvedValue([]) },
+      { listStatusesForUser: vi.fn().mockResolvedValue([]) },
+    );
+    const result = await matching.listForUser("user_1", 1, 20);
+    expect(result.recommendations.map((item) => item.job.id)).toEqual(["a", "c"]);
+    expect(result.total).toBe(2);
   });
 });

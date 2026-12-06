@@ -9,8 +9,8 @@ export function normalizeProviderJob(job: ProviderJob, source: string): Normaliz
     companyUrl: normalizeUrl(job.companyUrl),
     jobUrl: normalizeUrl(job.jobUrl) ?? "",
     location: cleanNullable(job.location),
-    employmentType: cleanNullable(job.employmentType),
-    workplaceType: cleanNullable(job.workplaceType),
+    employmentType: normalizeEmploymentType(job.employmentType),
+    workplaceType: normalizeWorkplaceType(job.workplaceType),
     description: clean(job.description),
     salaryMin: finiteNumber(job.salaryMin),
     salaryMax: finiteNumber(job.salaryMax),
@@ -23,6 +23,20 @@ export function normalizeProviderJob(job: ProviderJob, source: string): Normaliz
   };
 }
 
+function normalizeEmploymentType(value: string | undefined): string | null {
+  const normalized = clean(value).toLowerCase().replace(/[\s-]+/g, "_");
+  const values: Record<string, string> = { full_time: "FULL_TIME", fulltime: "FULL_TIME", part_time: "PART_TIME", parttime: "PART_TIME", contract: "CONTRACTOR", contractor: "CONTRACTOR", internship: "INTERN", intern: "INTERN" };
+  return values[normalized] ?? null;
+}
+
+function normalizeWorkplaceType(value: string | undefined): string | null {
+  const normalized = clean(value).toLowerCase();
+  if (normalized === "remote") return "REMOTE";
+  if (normalized === "hybrid") return "HYBRID";
+  if (normalized === "on-site" || normalized === "onsite" || normalized === "on site") return "ONSITE";
+  return null;
+}
+
 export function deduplicateJobs(jobs: NormalizedJob[]): NormalizedJob[] {
   const seen = new Set<string>();
   return jobs.filter((job) => {
@@ -33,6 +47,36 @@ export function deduplicateJobs(jobs: NormalizedJob[]): NormalizedJob[] {
     seen.add(fallback);
     return true;
   });
+}
+
+export function canonicalJobUrl(value: string): string {
+  const url = new URL(value);
+  url.hash = "";
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(utm_|ref$|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
+  }
+  url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+  url.searchParams.sort();
+  return url.toString();
+}
+
+export function deduplicateAcrossProviders(jobs: NormalizedJob[]): NormalizedJob[] {
+  const seen = new Map<string, NormalizedJob>();
+  const unique: NormalizedJob[] = [];
+  for (const job of jobs) {
+    const identity = [canonicalJobUrl(job.jobUrl), job.companyName, job.title, job.location ?? ""]
+      .map((value) => value.toLowerCase().replace(/\s+/g, " ").trim()).join("|");
+    const existing = seen.get(identity);
+    const origin = { source: job.source, externalId: job.externalId, jobUrl: job.jobUrl };
+    if (existing) {
+      existing.provenance?.push(origin);
+    } else {
+      const original = { ...job, provenance: [origin] };
+      seen.set(identity, original);
+      unique.push(original);
+    }
+  }
+  return unique;
 }
 
 export function fingerprintJob(job: Pick<NormalizedJob, "companyName" | "title" | "location" | "jobUrl"> | ProviderJob): string {

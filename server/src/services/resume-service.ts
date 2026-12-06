@@ -1,13 +1,16 @@
 import type { Resume } from "@prisma/client";
+import { z } from "zod";
+import { env } from "../config/env.js";
 import { prisma } from "../config/database.js";
 import { AppError } from "../utils/errors.js";
 import { candidateProfileSchema, type CandidateProfileData } from "../types/profile.js";
 import { extractResumeText, type ResumeFormat } from "./resume-text-extractor.js";
 import { parseResumeDeterministically } from "./resume-fallback-parser.js";
 import { normalizeSkills } from "./skill-normalizer.js";
-import { OpenAiResumeParser, type ResumeParserProvider } from "./resume-ai-parser.js";
+import { ConfiguredResumeParser, type ResumeParserProvider } from "./resume-ai-parser.js";
 import { LocalStorageProvider, type StorageProvider } from "./storage-provider.js";
 import { ResumeRepository } from "../repositories/resume-repository.js";
+import { extractResumeFacts, type ResumeFacts } from "./resume-facts.js";
 
 const MIME_TYPES = new Map<string, ResumeFormat>([["application/pdf", "pdf"], ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"]]);
 
@@ -16,7 +19,9 @@ interface ResumeStore {
   latestForUser(userId: string): Promise<Resume | null>;
   findForUser(id: string, userId: string): Promise<Resume | null>;
   deleteForUser(id: string, userId: string): Promise<boolean>;
-  saveProfile(userId: string, profile: CandidateProfileData): Promise<unknown>;
+  saveProfile(userId: string, profile: CandidateProfileData, preservePreferences?: boolean): Promise<unknown>;
+  saveExtractedProfile(userId: string, profile: CandidateProfileData): Promise<unknown>;
+  saveAnalysis(userId: string, resumeId: string, source: "openai" | "gemini" | "ai" | "deterministic", profile: CandidateProfileData, facts: ResumeFacts): Promise<unknown>;
   markProcessing(id: string): Promise<Resume>;
   markCompleted(id: string): Promise<Resume>;
   markFailed(id: string, errorCode: string): Promise<Resume>;
@@ -28,7 +33,7 @@ export class ResumeService {
   constructor(
     private readonly repository: ResumeStore = new ResumeRepository(prisma),
     private readonly storage: StorageProvider = new LocalStorageProvider(),
-    private readonly aiParser: ResumeParserProvider = new OpenAiResumeParser(),
+    private readonly aiParser: ResumeParserProvider = new ConfiguredResumeParser(),
     private readonly textExtractor: typeof extractResumeText = extractResumeText,
   ) {}
 
@@ -62,18 +67,20 @@ export class ResumeService {
     await this.repository.markProcessing(resumeId);
     const format = resume.mimeType === "application/pdf" ? "pdf" : "docx";
     const extractedText = await this.textExtractor(await this.storage.read(resume.storageKey), format);
-    const profile = await this.parse(extractedText);
+    const { profile, source, suggestions } = await this.parse(extractedText);
     await this.repository.updateExtractedText(resumeId, extractedText);
-    await this.repository.saveProfile(resume.userId, profile);
+    await this.repository.saveExtractedProfile(resume.userId, profile);
+    await this.repository.saveAnalysis(resume.userId, resume.id, source, profile, extractResumeFacts(profile, suggestions));
     await this.repository.markCompleted(resumeId);
     return profile;
   }
 
-  async reparse(userId: string): Promise<CandidateProfileData> {
+  async reparse(userId: string, options: { force?: boolean } = {}): Promise<CandidateProfileData> {
     const resume = await this.repository.latestForUser(userId);
     if (!resume) throw new AppError(404, "RESUME_NOT_FOUND", "Upload a resume before reparsing your profile.");
-    const profile = await this.parse(resume.extractedText);
-    await this.repository.saveProfile(userId, profile);
+    const { profile, source, suggestions } = await this.parse(resume.extractedText, options);
+    await this.repository.saveExtractedProfile(userId, profile);
+    await this.repository.saveAnalysis(userId, resume.id, source, profile, extractResumeFacts(profile, suggestions));
     return profile;
   }
 
@@ -85,13 +92,24 @@ export class ResumeService {
     await this.storage.remove(resume.storageKey);
   }
 
-  private async parse(text: string): Promise<CandidateProfileData> {
+  private async parse(text: string, options: { force?: boolean } = {}): Promise<{ profile: CandidateProfileData; source: "openai" | "gemini" | "ai" | "deterministic"; suggestions?: Partial<Pick<ResumeFacts, "suggestedRoles" | "searchKeywords" | "achievements" | "experienceLevel" | "analysis">> }> {
     try {
-      const parsed = await this.aiParser.parseResume(text);
-      return candidateProfileSchema.parse({ ...parsed, skills: normalizeSkills(parsed.skills) });
+      const parsed = await this.aiParser.parseResume(text, options);
+      const profile = candidateProfileSchema.parse({ ...parsed, skills: normalizeSkills(parsed.skills), preferences: {} });
+      return {
+        profile,
+        source: parsed.analysisMethod ?? "ai",
+        suggestions: { suggestedRoles: parsed.suggestedRoles, searchKeywords: parsed.searchKeywords, achievements: parsed.achievements, experienceLevel: parsed.experienceLevel, analysis: { provider: parsed.analysisMethod ?? "ai", model: parsed.analysisModel ?? null, fallbackReason: null, cacheHit: parsed.cacheHit ?? false, counts: { experience: profile.experience.length, projects: profile.projects.length, education: profile.education.length, skills: profile.skills.length } } },
+      };
     } catch (error) {
-      console.warn(JSON.stringify({ event: "resume_ai_fallback", reason: error instanceof Error ? error.message : "unknown_error" }));
-      return parseResumeDeterministically(text);
+      const fallbackReason = error instanceof z.ZodError ? "AI response failed validation."
+        : error instanceof SyntaxError ? "AI response was not valid JSON."
+          : error instanceof Error && /^AI provider returned \d{3}/.test(error.message) ? error.message
+            : error instanceof Error && /not configured|daily request limit/i.test(error.message) ? error.message
+              : "AI provider request failed.";
+      console.warn(JSON.stringify({ event: "resume_ai_fallback", reason: fallbackReason }));
+      const profile = parseResumeDeterministically(text);
+      return { profile, source: "deterministic", suggestions: { analysis: { provider: "deterministic", model: env.RESUME_AI_PROVIDER === "none" ? null : env.RESUME_AI_PROVIDER === "gemini" ? env.GEMINI_MODEL : env.OPENAI_MODEL, fallbackReason, cacheHit: false, counts: { experience: profile.experience.length, projects: profile.projects.length, education: profile.education.length, skills: profile.skills.length } } } };
     }
   }
 

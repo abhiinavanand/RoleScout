@@ -1,7 +1,7 @@
 import type { CandidateProfileData } from "../../types/profile.js";
 import type { Job } from "@prisma/client";
 
-export type MatchingCandidate = Pick<CandidateProfileData, "headline" | "location" | "yearsOfExperience" | "skills" | "experience">;
+export type MatchingCandidate = Pick<CandidateProfileData, "headline" | "location" | "yearsOfExperience" | "skills" | "experience"> & { preferences?: CandidateProfileData["preferences"] };
 export type MatchingJob = Pick<Job, "title" | "location" | "workplaceType" | "employmentType" | "description" | "salaryMin" | "salaryMax" | "salaryCurrency" | "rawData">;
 
 export type MatchDimension = {
@@ -27,6 +27,7 @@ export type MatchBreakdown = {
 
 export type MatchResult = {
   score: number;
+  confidence: number;
   breakdown: MatchBreakdown;
 };
 

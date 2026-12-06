@@ -3,6 +3,7 @@ import { AppError } from "../../utils/errors.js";
 import { candidateProfileSchema, type CandidateProfileData } from "../../types/profile.js";
 import { calculateMatch } from "../matching/matching.engine.js";
 import type { MatchResult } from "../matching/matching.types.js";
+import { canonicalJobUrl } from "../../services/job-normalizer.js";
 
 const MAX_JOBS_EVALUATED = 500;
 
@@ -56,8 +57,17 @@ export class RecommendationService {
     ]);
     const savedJobSet = new Set(savedJobIds);
     const applicationByJobId = new Map(applicationStates.map((application) => [application.jobId, application.status]));
+    const seenVacancies = new Set<string>();
     const ranked = jobs
-      .filter((job) => job.title.trim().length > 0 && job.description.trim().length > 0)
+      .filter((job) => job.title.trim().length > 0 && job.description.trim().length > 0
+        && !candidate.preferences.excludedCompanies.some((company) => company.toLowerCase() === job.companyName.toLowerCase())
+        && !candidate.preferences.excludedKeywords.some((keyword) => `${job.title} ${job.description}`.toLowerCase().includes(keyword.toLowerCase())))
+      .filter((job) => {
+        const vacancy = `${canonicalJobUrl(job.jobUrl)}|${job.companyName.trim().toLowerCase()}|${job.title.trim().toLowerCase()}`;
+        if (seenVacancies.has(vacancy)) return false;
+        seenVacancies.add(vacancy);
+        return true;
+      })
       .map((job) => ({
         job,
         match: calculateMatch(candidate, job),

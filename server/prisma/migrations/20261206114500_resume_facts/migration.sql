@@ -1,0 +1,1 @@
+ALTER TABLE "ResumeAnalysis" ADD COLUMN "facts" JSONB NOT NULL DEFAULT '{}';

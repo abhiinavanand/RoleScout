@@ -1,14 +1,10 @@
 import type { Recommendation } from "../api/jobs";
-import { JobCard } from "./job-card";
+import { Link } from "react-router-dom";
 
-type Props = {
-  recommendation: Recommendation;
-  saving: boolean;
-  tracking: boolean;
-  onSave: () => void;
-  onTrack: () => void;
-};
-
-export function RecommendationCard({ recommendation, saving, tracking, onSave, onTrack }: Props) {
-  return <JobCard job={recommendation.job} saved={recommendation.state.saved} saving={saving} onSave={onSave} match={recommendation.match} applicationStatus={recommendation.state.applicationStatus} tracking={tracking} onTrack={onTrack} />;
+export function RecommendationCard({ recommendation }: { recommendation: Recommendation }) {
+  const { job, match } = recommendation;
+  return <Link className="recommendation-row" to={`/jobs/${job.id}`}>
+    <span className="recommendation-copy"><strong>{job.title}</strong><small>{job.companyName} · {job.location ?? "Location not listed"}</small></span>
+    <span className="recommendation-score">{match.score}% <span>match</span></span>
+  </Link>;
 }

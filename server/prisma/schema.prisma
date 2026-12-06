@@ -24,12 +24,20 @@ enum ApplicationStatus {
   WITHDRAWN
 }
 
+enum EmailDraftStatus {
+  DRAFT
+  SENDING
+  SENT
+  UNKNOWN
+}
+
 model User {
   id           String   @id @default(cuid())
   name         String
   email        String   @unique
   passwordHash String
   sessionVersion Int    @default(0)
+  defaultCountryCode String? @db.VarChar(2)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   resumes      Resume[]
@@ -37,8 +45,32 @@ model User {
   jobSearches  JobSearch[]
   applications Application[]
   savedJobs    SavedJob[]
+  resumeAnalyses ResumeAnalysis[]
+  googleIdentity GoogleIdentity?
+  gmailConnection GmailConnection?
+  emailDrafts EmailApplicationDraft[]
 
   @@index([email])
+}
+
+model GeoLocation {
+  key String @id
+  geonameId Int? @unique
+  kind String @db.VarChar(16)
+  name String
+  asciiName String?
+  alternateNames String @default("") @db.Text
+  searchText String @db.Text
+  countryCode String @db.VarChar(2)
+  admin1Code String?
+  admin2Code String?
+  population BigInt @default(0)
+  latitude Float?
+  longitude Float?
+  source String @default("cities500")
+
+  @@index([countryCode, kind, population])
+  @@index([countryCode, admin1Code])
 }
 
 model Resume {
@@ -57,6 +89,23 @@ model Resume {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analysis         ResumeAnalysis?
+  emailDrafts      EmailApplicationDraft[]
+
+  @@index([userId, createdAt])
+}
+
+model ResumeAnalysis {
+  id String @id @default(cuid())
+  userId String
+  resumeId String @unique
+  source String
+  extractedProfile Json
+  facts Json @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resume Resume @relation(fields: [resumeId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
 }
@@ -76,6 +125,7 @@ model CandidateProfile {
   projects          Json
   certifications    Json
   links             Json
+  preferences       Json     @default("{}")
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
   user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -113,6 +163,78 @@ model Job {
   @@index([createdAt])
   applications Application[]
   savedJobs    SavedJob[]
+  searchResults JobSearchResult[]
+  provenance JobProvenance[]
+  verifiedApplicationEmail VerifiedApplicationEmail?
+  emailDrafts EmailApplicationDraft[]
+}
+
+model GoogleIdentity {
+  id String @id @default(cuid())
+  userId String @unique
+  googleSubject String @unique
+  email String
+  createdUser Boolean @default(false)
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model GmailConnection {
+  id String @id @default(cuid())
+  userId String @unique
+  googleSubject String
+  email String
+  encryptedAccessToken String @db.Text
+  encryptedRefreshToken String @db.Text
+  accessExpiresAt DateTime
+  scopes String @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerifiedApplicationEmail {
+  jobId String @id
+  email String
+  evidenceUrl String
+  verifiedAt DateTime
+  verifiedBy String
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+}
+
+model EmailApplicationDraft {
+  id String @id @default(cuid())
+  userId String
+  jobId String
+  resumeId String?
+  recipientEmail String
+  subject String
+  emailBody String @db.Text
+  coverLetter String @db.Text
+  status EmailDraftStatus @default(DRAFT)
+  sendAttemptId String? @unique
+  sendClaimedAt DateTime?
+  gmailMessageId String? @unique
+  sentAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  resume Resume? @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, jobId])
+  @@index([userId, status])
+}
+
+model JobProvenance {
+  jobId String
+  source String
+  externalId String
+  jobUrl String
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@id([jobId, source, externalId])
+  @@index([source, externalId])
 }
 
 model Application {
@@ -149,6 +271,7 @@ model SavedJob {
 model JobSearch {
   id        String   @id @default(cuid())
   userId    String
+  sourceResumeId String? @unique
   query     String
   location  String?
   filters   Json
@@ -158,7 +281,23 @@ model JobSearch {
   processingCompletedAt DateTime?
   processingFailedAt DateTime?
   processingErrorCode String?
+  processingAttemptId String?
+  processingLeaseExpiresAt DateTime?
+  providerExecutions Json?
+  results JobSearchResult[]
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+}
+
+model JobSearchResult {
+  searchId String
+  jobId String
+  position Int
+  search JobSearch @relation(fields: [searchId], references: [id], onDelete: Cascade)
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@id([searchId, jobId])
+  @@unique([searchId, position])
+  @@index([jobId])
 }

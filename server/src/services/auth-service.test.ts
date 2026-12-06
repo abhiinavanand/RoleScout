@@ -10,6 +10,7 @@ const baseUser: User = {
   email: "ada@example.com",
   passwordHash: "",
   sessionVersion: 0,
+  defaultCountryCode: null,
   createdAt: new Date(),
   updatedAt: new Date(),
 };
@@ -54,6 +55,16 @@ describe("AuthService", () => {
     await expect(loginService.login(baseUser.email, "wrong password"))
       .rejects.toMatchObject({ statusCode: 401, code: "INVALID_CREDENTIALS" });
   });
+  it("requires the current password except for a Google-created account", async () => {
+    const registered = await new AuthService(createStore()).register("Ada", "ada@example.com", "old-password-123");
+    const baseStore = createStore(registered);
+    const store = { ...baseStore, findById: async () => registered, hasGoogleOnlyIdentity: async () => false, setPassword: async (_id: string, hash: string) => ({ ...registered, passwordHash: hash }) };
+    const service = new AuthService(store);
+    await expect(service.setPassword(registered.id, "new-password-123")).rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
+    await expect(service.setPassword(registered.id, "new-password-123", "old-password-123")).resolves.toHaveProperty("passwordHash");
+    const googleOnly = new AuthService({ ...store, hasGoogleOnlyIdentity: async () => true });
+    await expect(googleOnly.setPassword(registered.id, "new-password-123")).resolves.toHaveProperty("passwordHash");
+  }, 15000);
 
   it("rejects a token after its user session version is revoked", async () => {
     const store = createStore(baseUser);

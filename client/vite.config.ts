@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     proxy: {
-      "/api": "http://localhost:4000",
+      "/api": process.env.VITE_PROXY_TARGET ?? "http://localhost:4000",
     },
   },
 });

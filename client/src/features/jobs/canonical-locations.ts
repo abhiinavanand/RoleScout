@@ -3,26 +3,20 @@ export type CanonicalLocation = {
   state: string;
   country: string;
   canonicalName: string;
+  kind: "city" | "region" | "country" | "custom" | "worldwide";
+  countryCode?: string;
+  regionCode?: string | null;
 };
 
-export const canonicalLocations: CanonicalLocation[] = [
-  ["Bangalore", "Karnataka", "India"],
-  ["Mumbai", "Maharashtra", "India"],
-  ["Delhi", "Delhi", "India"],
-  ["Hyderabad", "Telangana", "India"],
-  ["Pune", "Maharashtra", "India"],
-  ["Chennai", "Tamil Nadu", "India"],
-  ["Kolkata", "West Bengal", "India"],
-  ["Ahmedabad", "Gujarat", "India"],
-  ["Jaipur", "Rajasthan", "India"],
-  ["Kochi", "Kerala", "India"],
-  ["Noida", "Uttar Pradesh", "India"],
-  ["Gurugram", "Haryana", "India"],
-  ["Remote", "Remote", "India"],
-].map(([city, state, country]) => ({ city, state, country, canonicalName: `${city}, ${state}, ${country}` }));
+export function normalizeLocationAlias(value: string): string {
+  return value.trim().replace(/\b(?:bangalore|banglore)\b/gi, "Bengaluru");
+}
 
-export function findCanonicalLocation(value: string | null | undefined): CanonicalLocation | undefined {
-  const normalized = value?.trim().toLowerCase();
-  if (!normalized) return undefined;
-  return canonicalLocations.find((location) => location.city.toLowerCase() === normalized || location.canonicalName.toLowerCase() === normalized);
+export function findCanonicalLocation(value: string | null | undefined, kind?: string | null): CanonicalLocation | undefined {
+  const canonicalName = normalizeLocationAlias(value ?? "");
+  if (!canonicalName) return undefined;
+  if (/^worldwide$/i.test(canonicalName)) return { city: "Worldwide", state: "", country: "", canonicalName: "Worldwide", kind: "worldwide" };
+  const parts = canonicalName.split(",").map((part) => part.trim());
+  const resolvedKind = kind === "city" || kind === "region" || kind === "country" ? kind : "custom";
+  return { city: parts[0], state: parts.length > 2 ? parts[1] : "", country: parts.length > 1 ? parts[parts.length - 1] : "", canonicalName, kind: resolvedKind };
 }

@@ -8,7 +8,7 @@ const candidate: MatchingCandidate = {
   location: "Raipur",
   yearsOfExperience: 2,
   skills: ["JavaScript", "React.js", "Node", "Postgres", "TypeScript"],
-  experience: [{ name: "Backend Developer", role: "Node.js Developer", description: "", technologies: [], company: "", location: "", startDate: "", endDate: "" }],
+  experience: [{ name: "Backend Developer", role: "Node.js Developer", description: "", technologies: [], evidence: "", achievements: [], kind: "professional", responsibilities: [], company: "", location: "", startDate: "", endDate: "" }],
 };
 
 function job(overrides: Partial<MatchingJob> = {}): MatchingJob {
@@ -64,10 +64,37 @@ describe("calculateMatch", () => {
     expect(result.score).toBeGreaterThan(0);
   });
 
+  it("does not award a near-perfect score from one recognized skill alone", () => {
+    const sparse = calculateMatch({ ...candidate, headline: "B.Tech in Computer Science", experience: [], yearsOfExperience: null, location: null }, job({ title: "Backend Developer", description: "Python", location: null, workplaceType: null, employmentType: null }));
+    expect(sparse.breakdown.skills.available).toBe(true);
+    expect(sparse.breakdown.skills.missing).toEqual(["Python"]);
+    const oneMatch = calculateMatch({ ...candidate, headline: "B.Tech in Computer Science", experience: [], yearsOfExperience: null, location: null }, job({ title: "Backend Developer", description: "Node.js", location: null, workplaceType: null, employmentType: null }));
+    expect(oneMatch.score).toBe(70);
+    expect(oneMatch.confidence).toBe(34);
+    expect(oneMatch.confidence).toBeLessThan(calculateMatch(candidate, job()).confidence);
+  });
+
+  it("uses explicit employment and salary preferences only with comparable job data", () => {
+    const preferred: MatchingCandidate = { ...candidate, preferences: { targetRoles: ["Backend Engineer"], industries: [], locations: ["Raipur"], workModes: ["onsite"], employmentTypes: ["full-time"], minimumSalary: 100000, salaryCurrency: "INR", experienceLevels: [], willingToRelocate: false, excludedCompanies: [], excludedKeywords: [] } };
+    const result = calculateMatch(preferred, job({ salaryMax: 120000, salaryCurrency: "INR" }));
+    expect(result.breakdown.employmentType.score).toBe(100);
+    expect(result.breakdown.salary.score).toBe(100);
+    expect(calculateMatch(preferred, job({ salaryMax: 120000, salaryCurrency: "USD" })).breakdown.salary.available).toBe(false);
+    expect(calculateMatch(preferred, job({ employmentType: "contract", salaryMax: 90000, salaryCurrency: "INR" })).breakdown.employmentType.score).toBe(0);
+  });
+
   it("uses structured raw skill requirements when available", () => {
     const result = calculateMatch(candidate, job({ rawData: { requiredSkills: ["TS", "Docker"] }, description: "2 years experience." }));
     expect(result.breakdown.skills.matched).toEqual(["TypeScript"]);
     expect(result.breakdown.skills.missing).toEqual(["Docker"]);
+  });
+
+  it("does not treat an academic headline as a target role and recognizes YoE", () => {
+    const academic = { ...candidate, headline: "B.Tech in Computer Science Engineering", experience: [] };
+    const result = calculateMatch(academic, job({ title: "Senior Backend Developer", description: "7+ YoE. Golang, PHP and Spring Boot." }));
+    expect(result.breakdown.role.available).toBe(false);
+    expect(result.breakdown.experience.score).toBe(0);
+    expect(result.breakdown.skills.missing).toEqual(["Go", "PHP", "Spring Boot"]);
   });
 
   it("is deterministic and clamps scores", () => {

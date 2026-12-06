@@ -6,11 +6,21 @@ import { AppError } from "../utils/errors.js";
 import { toPublicUser } from "../utils/user.js";
 
 export const AUTH_COOKIE_NAME = "rolescout_session";
+export const AUTH_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: env.NODE_ENV === "production",
+  sameSite: "lax" as const,
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+  path: "/",
+};
 
 export interface UserStore {
   findByEmail(email: string): Promise<User | null>;
+  findById?(id: string): Promise<User | null>;
+  hasGoogleOnlyIdentity?(userId: string): Promise<boolean>;
   create(input: { name: string; email: string; passwordHash: string }): Promise<User>;
   revokeSessions(userId: string): Promise<User>;
+  setPassword?(userId: string, passwordHash: string): Promise<User>;
 }
 
 export class AuthService {
@@ -32,6 +42,17 @@ export class AuthService {
       throw new AppError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
     }
     return user;
+  }
+
+  async setPassword(userId: string, newPassword: string, currentPassword?: string): Promise<User> {
+    const user = await this.users.findById?.(userId);
+    if (!user) throw new AppError(404, "USER_NOT_FOUND", "Account not found.");
+    const googleOnly = await this.users.hasGoogleOnlyIdentity?.(userId) ?? false;
+    if (!googleOnly && (!currentPassword || !await bcrypt.compare(currentPassword, user.passwordHash))) {
+      throw new AppError(401, "INVALID_CREDENTIALS", "Current password is incorrect.");
+    }
+    if (!this.users.setPassword) throw new Error("Password update is unavailable.");
+    return this.users.setPassword(userId, await bcrypt.hash(newPassword, 12));
   }
 
   createSessionToken(user: User): string {

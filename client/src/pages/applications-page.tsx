@@ -50,7 +50,7 @@ export function ApplicationsPage() {
 
   return <main className="dashboard">
     <p className="eyebrow">Application tracker</p>
-    <h1>Application tracker</h1>
+    <h1>Applications</h1>
     <p className="lead">Track where your applications stand. RoleScout never submits applications for you.</p>
     {hasLoadedData && <p className="tracker-summary">Saved jobs needing action: <strong>{untrackedSavedJobs.length}</strong></p>}
     {(applications.isLoading || savedJobs.isLoading) && <p className="muted">Loading your tracker...</p>}
