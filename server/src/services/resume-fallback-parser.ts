@@ -42,7 +42,85 @@ export function parseResumeDeterministically(text: string): CandidateProfileData
     phone,
     skills,
     links,
+    experience: parseExperienceSection(text),
+    projects: parseProjectSection(text),
   });
+}
+
+function sectionLines(text: string, heading: string): string[] {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const start = lines.findIndex((line) => line.toLowerCase() === heading);
+  if (start < 0) return [];
+  const end = lines.findIndex((line, index) => index > start && /^(education|experience|work experience|professional experience|projects|personal projects|skills|technical skills|certifications|achievements|publications|contact)$/i.test(line));
+  return lines.slice(start + 1, end < 0 ? undefined : end);
+}
+
+function isBullet(line: string): boolean {
+  return /^[•●▪–—*-]\s+/.test(line);
+}
+
+function splitEntries(lines: string[]): Array<{ heading: string; detail: string[] }> {
+  const entries: Array<{ heading: string; detail: string[] }> = [];
+  for (const line of lines) {
+    if (!isBullet(line) && (entries.length === 0 || line.includes("|") || /\b(?:19|20)\d{2}\s*[–—-]/.test(line))) {
+      entries.push({ heading: line, detail: [] });
+    } else if (entries.length) {
+      entries.at(-1)!.detail.push(line);
+    }
+  }
+  return entries;
+}
+
+function bullets(lines: string[]): string[] {
+  const result: string[] = [];
+  for (const line of lines) {
+    if (isBullet(line)) result.push(line.replace(/^[•●▪–—*-]\s+/, ""));
+    else if (result.length) result[result.length - 1] += ` ${line}`;
+  }
+  return result;
+}
+
+function parseExperienceSection(text: string): CandidateProfileData["experience"] {
+  const lines = sectionLines(text, "experience").length ? sectionLines(text, "experience") : sectionLines(text, "professional experience");
+  const entries = splitEntries(lines);
+  return entries.map(({ heading, detail }) => {
+    const date = heading.match(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{4})[^–—]*[–—-]\s*(?:Present|Current|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[^\n]*|\d{4})/i)?.[0] ?? "";
+    const company = date ? heading.replace(date, "").trim() : heading.trim();
+    const role = detail.find((line) => !isBullet(line)) ?? "";
+    const responsibilities = bullets(detail.slice(role ? 1 : 0));
+    return {
+      name: role || company,
+      role,
+      company,
+      location: "",
+      startDate: date.split(/[–—]/)[0]?.trim() ?? "",
+      endDate: date.split(/[–—]/)[1]?.trim() ?? "",
+      kind: /\bintern(ship)?\b/i.test(role) ? "internship" as const : "professional" as const,
+      responsibilities,
+      achievements: [],
+      description: responsibilities.join(" "),
+      evidence: [heading, ...detail].join("\n").slice(0, 2000),
+      technologies: normalizeSkills(Object.entries(knownSkills).filter(([, aliases]) => aliases.some((alias) => matchesAlias(detail.join(" "), alias))).map(([skill]) => skill)),
+    };
+  }).filter((item) => item.role || item.company);
+}
+
+function parseProjectSection(text: string): CandidateProfileData["projects"] {
+  const lines = sectionLines(text, "projects").length ? sectionLines(text, "projects") : sectionLines(text, "personal projects");
+  return splitEntries(lines).map(({ heading, detail }) => {
+    const [name, technologies] = heading.split(/\s*\|\s*/, 2);
+    const responsibilities = bullets(detail);
+    return {
+      name: name.trim(),
+      technologies: technologies ? technologies.split(",").map((item) => item.trim()).filter(Boolean) : [],
+      responsibilities,
+      achievements: [],
+      startDate: "",
+      endDate: "",
+      description: responsibilities.join(" "),
+      evidence: [heading, ...detail].join("\n").slice(0, 2000),
+    };
+  }).filter((item) => item.name);
 }
 
 function matchesAlias(text: string, alias: string): boolean {

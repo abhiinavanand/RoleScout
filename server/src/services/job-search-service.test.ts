@@ -5,6 +5,24 @@ import type { NormalizedJob } from "../types/jobs.js";
 import { jobSearchSchema } from "../types/jobs.js";
 
 describe("search session persistence", () => {
+  it("does not associate explicitly US-located jobs with an India search", async () => {
+    let associatedJobs: NormalizedJob[] = [];
+    const repository = {
+      createSearch: async () => ({ id: "search-1", processingStatus: "PENDING" }),
+      findSearchById: async () => ({ id: "search-1", query: "Engineer", location: "India", filters: { locationKind: "country", locationCountryCode: "IN", page: 1, limit: 20 }, processingStatus: "PROCESSING" }),
+      claimSearch: async () => true,
+      markSearchFailedIfClaimed: async () => false,
+      releaseSearchClaim: async () => false,
+      findSearchResults: async () => ({ jobs: [] }),
+      completeSearch: async (_id: string, _attemptId: string, jobs: NormalizedJob[]) => { associatedJobs = jobs; return []; },
+    };
+    const provider: JobSearchProvider = { source: "test", searchJobs: async () => ({ jobs: [
+      { externalId: "india", title: "Engineer", companyName: "Acme", location: "Bengaluru, India", jobUrl: "https://example.com/in" },
+      { externalId: "us", title: "Engineer", companyName: "Acme", location: "Remote - USA", workplaceType: "Remote", jobUrl: "https://example.com/us" },
+    ], hasNextPage: false }) };
+    await new JobSearchService(repository, provider).process("search-1");
+    expect(associatedJobs.map((job) => job.externalId)).toEqual(["india"]);
+  });
   it("rejects unsupported experience and employment filters", () => {
     expect(jobSearchSchema.safeParse({ query: "Engineer", experienceLevel: "UNKNOWN" }).success).toBe(false);
     expect(jobSearchSchema.safeParse({ query: "Engineer", employmentType: "Flexible" }).success).toBe(false);

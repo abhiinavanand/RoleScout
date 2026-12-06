@@ -49,7 +49,7 @@ export function deduplicateJobs(jobs: NormalizedJob[]): NormalizedJob[] {
   });
 }
 
-function canonicalJobUrl(value: string): string {
+export function canonicalJobUrl(value: string): string {
   const url = new URL(value);
   url.hash = "";
   for (const key of [...url.searchParams.keys()]) {

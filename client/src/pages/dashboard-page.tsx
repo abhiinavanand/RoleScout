@@ -27,6 +27,7 @@ export function DashboardPage() {
         ? <button className="primary-button" type="button" disabled={discover.isPending} onClick={() => discover.mutate()}>{discover.isPending ? "Starting…" : "Search from profile"}</button>
         : <Link className="primary-button" to={resumeReady ? searchPlan.data?.providerAvailable ? "/profile" : "/jobs" : "/resume"}>{resumeReady ? searchPlan.data?.providerAvailable ? "Review profile" : "Explore jobs" : resumePending ? "View resume" : "Upload resume"}</Link>)}
     </section>
+    {searchPlan.data && searchPlan.data.plannedLocations > 1 && <p className="muted">Search from profile will run up to {searchPlan.data.plannedLocations} preferred locations.</p>}
     {resumes.error && <p className="form-error" role="alert">Could not load resume status. <button className="button-link" onClick={() => void resumes.refetch()}>Retry</button></p>}
     {discover.error && <p className="form-error" role="alert">{discover.error.message}</p>}
     {resumeReady && searchPlan.data && !searchPlan.data.plan && <p className="muted">Add a target role or headline in your profile to search from it.</p>}

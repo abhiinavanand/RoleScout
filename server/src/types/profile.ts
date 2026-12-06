@@ -4,6 +4,8 @@ export const profileItemSchema = z.object({
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(5000).default(""),
   technologies: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
+  evidence: z.string().trim().max(2000).default(""),
+  achievements: z.array(z.string().trim().min(1).max(500)).max(30).default([]),
 });
 
 export const experienceSchema = profileItemSchema.extend({
@@ -12,6 +14,14 @@ export const experienceSchema = profileItemSchema.extend({
   location: z.string().trim().max(200).default(""),
   startDate: z.string().trim().max(50).default(""),
   endDate: z.string().trim().max(50).default(""),
+  kind: z.enum(["professional", "internship"]).default("professional"),
+  responsibilities: z.array(z.string().trim().min(1).max(500)).max(30).default([]),
+});
+
+export const projectSchema = profileItemSchema.extend({
+  startDate: z.string().trim().max(50).default(""),
+  endDate: z.string().trim().max(50).default(""),
+  responsibilities: z.array(z.string().trim().min(1).max(500)).max(30).default([]),
 });
 
 export const educationSchema = profileItemSchema.extend({
@@ -51,7 +61,7 @@ export const candidateProfileSchema = z.object({
   education: z.array(educationSchema).max(50).default([]),
   skills: z.array(z.string().trim().min(1).max(100)).max(200).default([]),
   experience: z.array(experienceSchema).max(100).default([]),
-  projects: z.array(profileItemSchema).max(100).default([]),
+  projects: z.array(projectSchema).max(100).default([]),
   certifications: z.array(profileItemSchema).max(100).default([]),
   links: z.array(linkSchema).max(50).default([]),
   preferences: candidatePreferencesSchema,

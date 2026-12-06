@@ -7,12 +7,15 @@ export const experienceLevelSchema = z.enum(["ENTRY_LEVEL", "MID_LEVEL", "SENIOR
 export const jobSearchSchema = z.object({
   query: z.string().trim().min(1).max(200),
   location: z.string().trim().max(200).optional().default(""),
+  locationKind: z.enum(["city", "region", "country", "custom", "worldwide"]).optional(),
+  locationCountryCode: z.string().regex(/^[A-Z]{2}$/).optional(),
   remote: z.boolean().optional(),
   employmentType: employmentTypeSchema.optional(),
   experienceLevel: experienceLevelSchema.optional(),
   providers: z.array(z.string().min(1).max(120)).min(1).max(50).optional(),
   page: z.coerce.number().int().min(1).max(100).optional().default(1),
   limit: z.coerce.number().int().min(1).max(50).optional().default(20),
+  targetResults: z.coerce.number().int().refine((value) => [50, 100, 250, 500].includes(value)).optional(),
 });
 
 export const persistedJobFiltersSchema = z.object({
@@ -75,6 +78,7 @@ export type ProviderSearchResult = {
   hasNextPage: boolean;
   total?: number;
   executions?: ProviderExecution[];
+  coverage?: "EXHAUSTED" | "TARGET_REACHED" | "BUDGET_LIMITED" | "DEPTH_LIMITED" | "UNKNOWN";
 };
 
 export type ProviderExecution = {
@@ -85,4 +89,5 @@ export type ProviderExecution = {
   attempts: number;
   httpRequests: number;
   errorCode?: string;
+  coverage?: "EXHAUSTED" | "TARGET_REACHED" | "BUDGET_LIMITED" | "DEPTH_LIMITED" | "UNKNOWN";
 };

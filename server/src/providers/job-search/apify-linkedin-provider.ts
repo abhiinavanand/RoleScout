@@ -48,7 +48,8 @@ export class ApifyLinkedInJobSearchProvider implements JobSearchProvider {
       const interpolated = this.inputTemplate
         .replaceAll("{{query}}", JSON.stringify(params.query).slice(1, -1))
         .replaceAll("{{location}}", JSON.stringify(params.location).slice(1, -1))
-        .replaceAll("{{limit}}", String(params.limit));
+        .replaceAll('"{{limit}}"', String(params.targetResults ?? 100))
+        .replaceAll("{{limit}}", String(params.targetResults ?? 100));
       input = JSON.parse(interpolated);
     } catch {
       throw new AppError(503, "APIFY_INPUT_INVALID", "The Apify Actor input mapping is invalid.");
@@ -57,7 +58,7 @@ export class ApifyLinkedInJobSearchProvider implements JobSearchProvider {
     if (!inputResult.success) throw new AppError(503, "APIFY_INPUT_INVALID", "The Apify Actor input mapping is invalid.");
     const request = options.request ?? fetch;
     const headers = { Accept: "application/json", Authorization: `Bearer ${this.token}` };
-    const runOptions = new URLSearchParams({ timeoutSecs: "30", maxItems: String(Math.min(50, params.limit)), maxTotalChargeUsd: String(this.maxChargeUsd) });
+    const runOptions = new URLSearchParams({ timeoutSecs: "90", maxItems: String(params.targetResults ?? 100), maxTotalChargeUsd: String(this.maxChargeUsd) });
     let runId: string | undefined;
     let datasetId: string | undefined;
     let status: z.infer<typeof runSchema>["data"]["status"] | undefined;
@@ -74,7 +75,7 @@ export class ApifyLinkedInJobSearchProvider implements JobSearchProvider {
       runId = run.data.data.id;
       datasetId = run.data.data.defaultDatasetId;
       status = run.data.data.status;
-      for (let poll = 0; poll < 3 && status !== "SUCCEEDED"; poll += 1) {
+      for (let poll = 0; poll < 12 && status !== "SUCCEEDED"; poll += 1) {
         if (status !== "READY" && status !== "RUNNING") break;
         const response = await request(`https://api.apify.com/v2/actor-runs/${encodeURIComponent(runId)}?waitForFinish=8`, { headers, signal: options.signal });
         if (!response.ok) throw new AppError(response.status === 429 ? 429 : 502, "APIFY_UNAVAILABLE", "The Apify Actor run status is unavailable.");
@@ -84,7 +85,7 @@ export class ApifyLinkedInJobSearchProvider implements JobSearchProvider {
         status = parsed.data.data.status;
       }
       if (status !== "SUCCEEDED") throw new AppError(502, "APIFY_RUN_INCOMPLETE", "The Apify Actor did not complete successfully within the search limit.");
-      const result = await request(`https://api.apify.com/v2/datasets/${encodeURIComponent(datasetId)}/items?limit=${Math.min(50, params.limit)}&format=json`, { headers, signal: options.signal });
+      const result = await request(`https://api.apify.com/v2/datasets/${encodeURIComponent(datasetId)}/items?limit=${params.targetResults ?? 100}&format=json`, { headers, signal: options.signal });
       if (!result.ok) throw new AppError(result.status === 429 ? 429 : 502, "APIFY_UNAVAILABLE", "The Apify Actor dataset is unavailable.");
       body = await result.json();
     } catch (error) {
@@ -121,6 +122,6 @@ export class ApifyLinkedInJobSearchProvider implements JobSearchProvider {
     } catch {
       throw new AppError(502, "APIFY_INVALID_RESPONSE", "The Apify Actor returned an invalid response.");
     }
-    return { jobs, total: jobs.length, hasNextPage: false };
+    return { jobs, total: jobs.length, hasNextPage: false, coverage: jobs.length >= (params.targetResults ?? 100) ? "TARGET_REACHED" : "UNKNOWN" };
   }
 }

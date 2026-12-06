@@ -7,8 +7,11 @@ const storedSearchFiltersSchema = z.object({
   employmentType: z.preprocess((value) => value === "Full-time" ? "FULL_TIME" : value === "Part-time" ? "PART_TIME" : value === "Contract" ? "CONTRACTOR" : value === "Internship" ? "INTERN" : value, employmentTypeSchema.nullable().optional()),
   experienceLevel: z.preprocess((value) => value === "Entry level" ? "ENTRY_LEVEL" : value === "Mid-level" ? "MID_LEVEL" : value === "Senior level" ? "SENIOR_LEVEL" : value, experienceLevelSchema.nullable().optional()),
   providers: z.array(z.string().min(1).max(120)).min(1).max(50).optional(),
+  locationKind: z.enum(["city", "region", "country", "custom", "worldwide"]).optional(),
+  locationCountryCode: z.string().regex(/^[A-Z]{2}$/).optional(),
   page: z.number().int().positive().optional(),
   limit: z.number().int().positive().optional(),
+  targetResults: z.number().int().refine((value) => [50, 100, 250, 500].includes(value)).optional(),
 }).passthrough();
 
 type StoredSearchFilters = z.infer<typeof storedSearchFiltersSchema>;
@@ -19,8 +22,11 @@ export function toStoredSearchFilters(search: JobSearchParams): Prisma.InputJson
     ...(search.employmentType ? { employmentType: search.employmentType } : {}),
     ...(search.experienceLevel ? { experienceLevel: search.experienceLevel } : {}),
     ...(search.providers ? { providers: search.providers } : {}),
+    ...(search.locationKind ? { locationKind: search.locationKind } : {}),
+    ...(search.locationCountryCode ? { locationCountryCode: search.locationCountryCode } : {}),
     page: search.page,
     limit: search.limit,
+    ...(search.targetResults ? { targetResults: search.targetResults } : {}),
   };
 }
 
@@ -31,8 +37,11 @@ export function normalizeStoredSearchFilters(filters: unknown): Partial<Omit<Job
     ...(parsed.employmentType !== null && parsed.employmentType !== undefined ? { employmentType: parsed.employmentType } : {}),
     ...(parsed.experienceLevel !== null && parsed.experienceLevel !== undefined ? { experienceLevel: parsed.experienceLevel } : {}),
     ...(parsed.providers ? { providers: parsed.providers } : {}),
+    ...(parsed.locationKind ? { locationKind: parsed.locationKind } : {}),
+    ...(parsed.locationCountryCode ? { locationCountryCode: parsed.locationCountryCode } : {}),
     ...(parsed.page !== undefined ? { page: parsed.page } : {}),
     ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+    ...(parsed.targetResults !== undefined ? { targetResults: parsed.targetResults } : {}),
   };
 }
 
@@ -59,8 +68,18 @@ export function parseHistoricalSearchFilters(value: unknown): { filters: Partial
     if (providers.success && providers.data) filters.providers = providers.data;
     else unsupportedFilters.push("providers");
   }
-  for (const key of ["page", "limit"] as const) {
-    const parsed = z.number().int().positive().safeParse(raw[key]);
+  if (raw.locationKind != null) {
+    const kind = storedSearchFiltersSchema.shape.locationKind.safeParse(raw.locationKind);
+    if (kind.success) filters.locationKind = kind.data;
+    else unsupportedFilters.push("location type");
+  }
+  if (raw.locationCountryCode != null) {
+    const country = storedSearchFiltersSchema.shape.locationCountryCode.safeParse(raw.locationCountryCode);
+    if (country.success) filters.locationCountryCode = country.data;
+    else unsupportedFilters.push("location country");
+  }
+  for (const key of ["page", "limit", "targetResults"] as const) {
+    const parsed = (key === "targetResults" ? storedSearchFiltersSchema.shape.targetResults : z.number().int().positive()).safeParse(raw[key]);
     if (parsed.success) filters[key] = parsed.data;
     else if (raw[key] != null) unsupportedFilters.push(key);
   }

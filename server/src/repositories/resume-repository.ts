@@ -21,7 +21,7 @@ export class ResumeRepository {
   }
 
   latestForUser(userId: string): Promise<Resume | null> {
-    return this.database.resume.findFirst({ where: { userId }, orderBy: { createdAt: "desc" } });
+    return this.database.resume.findFirst({ where: { userId, processingStatus: "COMPLETED" }, orderBy: { createdAt: "desc" } });
   }
 
   markProcessing(id: string): Promise<Resume> {
@@ -57,7 +57,7 @@ export class ResumeRepository {
     return this.database.resumeAnalysis.findFirst({ where: { userId, resumeId } });
   }
 
-  saveAnalysis(userId: string, resumeId: string, source: "ai" | "deterministic", profile: CandidateProfileData, facts: ResumeFacts): Promise<ResumeAnalysis> {
+  saveAnalysis(userId: string, resumeId: string, source: "openai" | "gemini" | "ai" | "deterministic", profile: CandidateProfileData, facts: ResumeFacts): Promise<ResumeAnalysis> {
     return this.database.resumeAnalysis.upsert({
       where: { resumeId },
       create: { userId, resumeId, source, extractedProfile: profile, facts },

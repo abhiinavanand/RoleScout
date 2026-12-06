@@ -18,6 +18,11 @@ export const resumeFactsSchema = z.object({
   seniority: z.enum(["entry", "mid", "senior"]).nullable(),
   relevantRoles: z.array(z.string()),
   suggestions: z.array(z.string()),
+  suggestedRoles: z.array(z.string()).default([]),
+  searchKeywords: z.array(z.string()).default([]),
+  achievements: z.array(z.string()).default([]),
+  experienceLevel: z.enum(["entry", "mid", "senior"]).nullable().default(null),
+  analysis: z.object({ provider: z.string(), model: z.string().nullable(), fallbackReason: z.string().nullable(), cacheHit: z.boolean(), counts: z.object({ experience: z.number(), projects: z.number(), education: z.number(), skills: z.number() }) }).optional(),
 });
 
 export type ResumeFacts = z.infer<typeof resumeFactsSchema>;
@@ -26,7 +31,7 @@ const languageNames = new Set(["javascript", "typescript", "python", "java", "go
 const frameworkNames = new Set(["react", "next.js", "express", "angular", "vue", "django", "spring", "flask"]);
 const softSkillNames = new Set(["communication", "leadership", "teamwork", "mentoring", "problem solving", "collaboration"]);
 
-export function extractResumeFacts(profile: CandidateProfileData): ResumeFacts {
+export function extractResumeFacts(profile: CandidateProfileData, suggestions: Partial<Pick<ResumeFacts, "suggestedRoles" | "searchKeywords" | "achievements" | "experienceLevel" | "analysis">> = {}): ResumeFacts {
   const skills = profile.skills;
   const languages = skills.filter((skill) => languageNames.has(skill.toLowerCase()));
   const frameworks = skills.filter((skill) => frameworkNames.has(skill.toLowerCase()));
@@ -36,7 +41,7 @@ export function extractResumeFacts(profile: CandidateProfileData): ResumeFacts {
   const seniority = /\bsenior\b/.test(headline) ? "senior"
     : /\b(junior|graduate|entry)\b/.test(headline) ? "entry" : null;
   const internships = profile.experience.filter((item) => /\bintern(ship)?\b/i.test(`${item.role} ${item.name}`));
-  const roles = [profile.headline, ...profile.experience.map((item) => item.role)].filter((role): role is string => Boolean(role?.trim()));
+  const roles = [profile.headline, ...profile.experience.map((item) => item.role)].filter((role): role is string => Boolean(role?.trim()) && !/\b(b\.?tech|m\.?tech|bachelor|master|degree|university|college)\b/i.test(role ?? ""));
   return resumeFactsSchema.parse({
     professionalSummary: profile.summary,
     technicalSkills: skills.filter((skill) => !softSkills.includes(skill)),
@@ -54,5 +59,6 @@ export function extractResumeFacts(profile: CandidateProfileData): ResumeFacts {
     seniority,
     relevantRoles: [...new Set(roles)],
     suggestions: [],
+    ...suggestions,
   });
 }

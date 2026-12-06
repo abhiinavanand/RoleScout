@@ -11,3 +11,10 @@ coverage/
 credentials.json
 storage/
 .local/
+# Local GeoNames imports; keep source datasets outside Git.
+cities500.txt
+cities500.zip
+countryInfo.txt
+admin1CodesASCII.txt
+admin2Codes.txt
+alternateNamesV2.txt

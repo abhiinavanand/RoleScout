@@ -4,6 +4,7 @@ import { LocationCombobox } from "./location-combobox";
 import type { CanonicalLocation } from "../features/jobs/canonical-locations";
 import { LoadingSpinner } from "./loading-spinner";
 import type { ProviderCapability } from "../api/jobs";
+import { providerLabel } from "../features/jobs/provider-label";
 
 export const employmentTypes = [
   { value: "FULL_TIME", label: "Full-time" },
@@ -25,6 +26,7 @@ export type SearchFormValues = {
   employmentType?: string;
   experienceLevel?: string;
   providers?: string[];
+  targetResults?: number;
 };
 
 type Props = {
@@ -45,20 +47,22 @@ export function SearchForm({ initialValues, isSubmitting, availableProviders = [
       setValidationError("Enter at least 2 characters for the job search.");
       return;
     }
-    if (!values.location && !values.remote) {
-      setValidationError("Choose a location from the suggestions.");
-      return;
-    }
     setValidationError(undefined);
     onSubmit({ ...values, query: values.query.trim() });
   }
 
   return <form className="job-search-form compact-search-form" onSubmit={submit} noValidate>
-    <label>Search query
+    <div className="search-bar"><label>Job title or keywords
       <input value={values.query} onChange={(event) => setValues({ ...values, query: event.target.value })} placeholder="Backend developer" maxLength={200} required />
     </label>
     <LocationCombobox value={values.location} onChange={(location) => setValues({ ...values, location })} error={!values.location && validationError?.includes("location") ? validationError : undefined} />
-    <div className="search-filter-grid">
+    <button className="primary-button" type="submit" disabled={isSubmitting}>{isSubmitting ? <><LoadingSpinner label="Searching" /> Searching...</> : "Search jobs"}</button></div>
+    <details className="search-filters"><summary>More filters</summary><div className="search-filter-grid">
+      <label>Target jobs
+        <select value={values.targetResults ?? 100} onChange={(event) => setValues({ ...values, targetResults: Number(event.target.value) })}>
+          {[50, 100, 250, 500].map((depth) => <option key={depth} value={depth}>{depth} jobs</option>)}
+        </select>
+      </label>
       <label>Employment type
         <select value={values.employmentType ?? ""} onChange={(event) => setValues({ ...values, employmentType: event.target.value || undefined })}>
           <option value="">Any employment type</option>
@@ -74,9 +78,8 @@ export function SearchForm({ initialValues, isSubmitting, availableProviders = [
       </label>
     </div>
     <label className="checkbox-label"><input type="checkbox" checked={values.remote} onChange={(event) => setValues({ ...values, remote: event.target.checked })} /> Remote only</label>
-    {availableProviders.length > 0 && <fieldset className="provider-selection"><legend>Job sources</legend><p className="muted">Leave all unchecked to search every configured source.</p>{availableProviders.map((provider) => <label className="checkbox-label" key={provider.provider}><input type="checkbox" checked={values.providers?.includes(provider.provider) ?? false} onChange={(event) => { const selected = new Set(values.providers ?? []); if (event.target.checked) selected.add(provider.provider); else selected.delete(provider.provider); setValues({ ...values, providers: selected.size ? [...selected] : undefined }); }} /> {provider.provider}</label>)}</fieldset>}
-    {unavailableProviders.length > 0 && <p className="form-error" role="alert">Unavailable sources: {unavailableProviders.join(", ")}. <button type="button" className="button-link" onClick={() => setValues({ ...values, providers: values.providers?.filter((provider) => !unavailableProviders.includes(provider)) })}>Remove unavailable sources</button></p>}
+    {availableProviders.length > 1 && <fieldset className="provider-selection"><legend>Job sources</legend><p className="muted">Leave all unchecked to search every configured source.</p>{availableProviders.map((provider) => <label className="checkbox-label" key={provider.provider}><input type="checkbox" checked={values.providers?.includes(provider.provider) ?? false} onChange={(event) => { const selected = new Set(values.providers ?? []); if (event.target.checked) selected.add(provider.provider); else selected.delete(provider.provider); setValues({ ...values, providers: selected.size ? [...selected] : undefined }); }} /> {provider.name || providerLabel(provider.provider)}</label>)}</fieldset>}
+    {unavailableProviders.length > 0 && <p className="form-error" role="alert">Unavailable sources: {unavailableProviders.map(providerLabel).join(", ")}. <button type="button" className="button-link" onClick={() => setValues({ ...values, providers: values.providers?.filter((provider) => !unavailableProviders.includes(provider)) })}>Remove unavailable sources</button></p>}</details>
     {validationError && !validationError.includes("location") && <p className="form-error" role="alert">{validationError}</p>}
-    <button className="primary-button" type="submit" disabled={isSubmitting}>{isSubmitting ? <><LoadingSpinner label="Searching" /> Searching...</> : "Search jobs"}</button>
   </form>;
 }

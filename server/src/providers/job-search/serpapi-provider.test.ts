@@ -141,4 +141,24 @@ describe("SerpApiJobSearchProvider", () => {
     errorSpy.mockRestore();
     vi.unstubAllGlobals();
   });
+
+  it("sends explicit Indian Google Jobs regional parameters and honors the requested depth", async () => {
+    const request = vi.fn().mockImplementation(async () => {
+      const page = request.mock.calls.length;
+      return Response.json({
+        jobs_results: [{ job_id: `job-${page}`, title: "Engineer", company_name: "Acme", apply_options: [{ link: `https://example.com/${page}` }] }],
+        serpapi_pagination: { next_page_token: `page-${page + 1}` },
+      });
+    });
+    vi.stubGlobal("fetch", request);
+    const result = await new SerpApiJobSearchProvider("test-key").searchJobs({ query: "Engineer", location: "Bengaluru, India", locationCountryCode: "IN", page: 1, limit: 20, targetResults: 50 });
+    expect(request).toHaveBeenCalledTimes(5);
+    const url = new URL(request.mock.calls[0][0] as string);
+    expect(url.searchParams.get("location")).toBe("Bengaluru, India");
+    expect(url.searchParams.get("gl")).toBe("in");
+    expect(url.searchParams.get("google_domain")).toBe("google.co.in");
+    expect(url.searchParams.get("hl")).toBe("en");
+    expect(result).toMatchObject({ coverage: "DEPTH_LIMITED", total: 5 });
+    vi.unstubAllGlobals();
+  });
 });

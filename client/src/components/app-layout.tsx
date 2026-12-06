@@ -13,6 +13,7 @@ const primaryLinks = [
 const secondaryLinks = [
   { to: "/profile", label: "Profile" },
   { to: "/searches", label: "Search history" },
+  { to: "/settings", label: "Settings" },
 ];
 
 export function AppLayout() {

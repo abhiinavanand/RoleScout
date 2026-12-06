@@ -109,7 +109,9 @@ export const updateProfile: RequestHandler = async (request, response, next) => 
 export const reparseProfile: RequestHandler = async (request, response, next) => {
   try {
     if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
-    await resumeService.reparse(request.user.id);
+    const force = request.body?.force === true;
+    if (request.body?.force !== undefined && typeof request.body.force !== "boolean") throw new AppError(400, "INVALID_REQUEST", "force must be a boolean.");
+    await resumeService.reparse(request.user.id, { force });
     const profile = await repository.getProfile(request.user.id);
     response.json({ success: true, data: { profile } });
   } catch (error) {

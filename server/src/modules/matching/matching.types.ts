@@ -27,6 +27,7 @@ export type MatchBreakdown = {
 
 export type MatchResult = {
   score: number;
+  confidence: number;
   breakdown: MatchBreakdown;
 };
 

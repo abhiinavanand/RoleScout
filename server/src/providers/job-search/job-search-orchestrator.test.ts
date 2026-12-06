@@ -70,6 +70,18 @@ describe("multi-provider search orchestration", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves fetched jobs and marks budget-limited coverage", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({
+      jobs_results: [{ job_id: "one", title: "Engineer", company_name: "Acme", apply_options: [{ link: "https://example.com/one" }] }],
+      serpapi_pagination: { next_page_token: "next" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await new JobSearchOrchestrator([new SerpApiJobSearchProvider("test-key")], { ...settings, maxProviderRequests: 1, requestTimeoutMs: 1000 }).searchJobs({ ...params, targetResults: 100 });
+    expect(result.jobs).toHaveLength(1);
+    expect(result.executions?.[0]).toMatchObject({ status: "COMPLETED", resultCount: 1, coverage: "BUDGET_LIMITED", httpRequests: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("counts Apify start, status polling and dataset retrieval", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: "run-1", status: "RUNNING", defaultDatasetId: "data-1" } }), { status: 201 }))
@@ -82,6 +94,17 @@ describe("multi-provider search orchestration", () => {
     const result = await new JobSearchOrchestrator([apify], { ...settings, requestTimeoutMs: 1000 }).searchJobs(params);
     expect(result.executions?.[0]).toMatchObject({ attempts: 1, httpRequests: 3, status: "COMPLETED" });
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("maps the selected LinkedIn location and numeric depth into Actor input", async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: { id: "run-1", status: "SUCCEEDED", defaultDatasetId: "data-1" } }))
+      .mockResolvedValueOnce(Response.json([]));
+    const apify = new ApifyLinkedInJobSearchProvider("curious_coder~linkedin-jobs-scraper", "test-token", '{"keywords":"{{query}}","location":"{{location}}","limitPerSource":"{{limit}}"}', {
+      id: "id", title: "title", company: "companyName", url: "link",
+    }, 0.25);
+    await apify.searchJobs({ query: "Engineer", location: "Bengaluru, India", page: 1, limit: 20, targetResults: 50 }, { request });
+    expect(JSON.parse(request.mock.calls[0][1].body as string)).toMatchObject({ keywords: "Engineer", location: "Bengaluru, India", limitPerSource: 50 });
   });
 
   it("preserves another provider's results after a timeout", async () => {

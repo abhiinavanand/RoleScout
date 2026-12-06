@@ -26,13 +26,16 @@ export class AdzunaJobSearchProvider implements JobSearchProvider {
   }
 
   async searchJobs(params: JobSearchParams, options: ProviderRequestOptions = {}): Promise<ProviderSearchResult> {
+    if (params.locationCountryCode && params.locationCountryCode.toLowerCase() !== this.country) {
+      throw new AppError(422, "ADZUNA_COUNTRY_UNSUPPORTED", "This Adzuna configuration searches one country only.");
+    }
     const query = new URLSearchParams({
       app_id: this.appId,
       app_key: this.appKey,
       what: params.query,
       results_per_page: String(Math.min(50, params.limit)),
     });
-    if (params.location) query.set("where", params.location);
+    if (params.location && params.locationKind !== "worldwide") query.set("where", params.locationKind === "country" ? params.location : params.location.split(",")[0].trim());
     const response = await (options.request ?? fetch)(`https://api.adzuna.com/v1/api/jobs/${this.country}/search/1?${query}`, {
       headers: { Accept: "application/json" }, signal: options.signal,
     });

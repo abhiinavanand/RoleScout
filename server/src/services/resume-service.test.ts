@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Resume } from "@prisma/client";
 import { ResumeService } from "./resume-service.js";
 import type { CandidateProfileData } from "../types/profile.js";
+import { candidateProfileSchema } from "../types/profile.js";
 
 const storedResume = (input: Partial<Resume> = {}): Resume => ({
   id: "resume_1",
@@ -66,5 +67,14 @@ describe("ResumeService", () => {
     const service = new ResumeService(dependenciesForTest.repository, dependenciesForTest.storage, dependenciesForTest.aiParser, dependenciesForTest.extractor);
     await expect(service.upload("user_1", { originalname: "resume.docx", mimetype: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: 12, buffer: Buffer.from("PK") } as Express.Multer.File)).resolves.toBeTruthy();
     await expect(service.upload("user_1", { originalname: "resume.exe", mimetype: "application/octet-stream", size: 12, buffer: Buffer.from("MZ") } as Express.Multer.File)).rejects.toMatchObject({ code: "UNSUPPORTED_RESUME" });
+  });
+
+  it("bypasses cached analysis when force reparsing a stored resume", async () => {
+    const setup = dependencies();
+    setup.saved.resume = storedResume({ processingStatus: "COMPLETED" });
+    const parseResume = vi.fn(async () => ({ ...candidateProfileSchema.parse({}), suggestedRoles: [], searchKeywords: [], achievements: [], experienceLevel: null, analysisMethod: "gemini" as const }));
+    const service = new ResumeService(setup.repository, setup.storage, { parseResume }, setup.extractor);
+    await service.reparse("user_1", { force: true });
+    expect(parseResume).toHaveBeenCalledWith(setup.saved.resume.extractedText, { force: true });
   });
 });

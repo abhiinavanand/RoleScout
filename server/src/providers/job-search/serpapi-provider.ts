@@ -78,19 +78,29 @@ export class SerpApiJobSearchProvider implements JobSearchProvider {
     const searchParams = new URLSearchParams({
       engine: "google_jobs",
       q: [params.query, params.remote ? "remote" : "", params.experienceLevel ? params.experienceLevel.replaceAll("_", " ").toLowerCase() : ""].filter(Boolean).join(" "),
+      hl: "en",
       api_key: this.apiKey,
     });
     if (params.location) searchParams.set("location", params.location);
+    if (params.locationCountryCode) {
+      searchParams.set("gl", params.locationCountryCode.toLowerCase());
+      if (params.locationCountryCode === "IN") searchParams.set("google_domain", "google.co.in");
+    }
     const jobs: ProviderJob[] = [];
     const seenTokens = new Set<string>();
-    for (let page = 0; page < 3; page += 1) {
+    const target = params.targetResults ?? 100;
+    let coverage: ProviderSearchResult["coverage"] = "EXHAUSTED";
+    for (let page = 0; page < Math.ceil(target / 10); page += 1) {
     if (options.signal?.aborted) throw new AppError(499, "SEARCH_CANCELLED", "Search was cancelled.");
     let response: Response;
     try {
       response = await this.requestProvider(`https://serpapi.com/search.json?${searchParams.toString()}`, options);
     } catch (error) {
       if (options.signal?.aborted) throw new AppError(499, "SEARCH_CANCELLED", "Search was cancelled.");
-      if (error instanceof AppError && error.code === "PROVIDER_BUDGET_EXCEEDED") throw error;
+      if (error instanceof AppError && error.code === "PROVIDER_BUDGET_EXCEEDED") {
+        if (jobs.length) return { jobs, hasNextPage: false, total: jobs.length, coverage: "BUDGET_LIMITED" };
+        throw error;
+      }
       console.error(JSON.stringify({
         event: "job_provider_request_failed",
         provider: this.source,
@@ -170,10 +180,13 @@ export class SerpApiJobSearchProvider implements JobSearchProvider {
       };
     }));
     const nextToken = parsedResponse.serpapi_pagination?.next_page_token;
-    if (!nextToken || seenTokens.has(nextToken) || page === 2) break;
+    if (jobs.length >= target) { coverage = "TARGET_REACHED"; break; }
+    if (!nextToken) break;
+    if (seenTokens.has(nextToken)) { coverage = "UNKNOWN"; break; }
+    if (page === Math.ceil(target / 10) - 1) { coverage = "DEPTH_LIMITED"; break; }
     seenTokens.add(nextToken);
     searchParams.set("next_page_token", nextToken);
     }
-    return { jobs, hasNextPage: false, total: jobs.length };
+    return { jobs, hasNextPage: false, total: jobs.length, coverage };
   }
 }

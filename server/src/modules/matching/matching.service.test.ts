@@ -40,10 +40,20 @@ describe("MatchingService", () => {
     expect(getProfile).toHaveBeenCalledWith("user_1");
     expect(findById).toHaveBeenCalledWith("job_1");
     expect(result.score).toBeGreaterThan(0);
+    expect(result.confidence).toBeGreaterThan(0);
   });
 
   it("rejects matching when no profile exists", async () => {
     const service = new MatchingService({ getProfile: vi.fn().mockResolvedValue(null) }, { findById: vi.fn().mockResolvedValue(job) });
     await expect(service.matchJob("user_1", "job_1")).rejects.toMatchObject({ code: "PROFILE_NOT_FOUND", statusCode: 404 });
+  });
+
+  it("uses grounded on-demand requirements only when AI analysis is enabled", async () => {
+    const analyzer = { parseJobRequirements: vi.fn().mockResolvedValue({ requiredSkills: ["Node.js", "Docker"], minimumYears: 3, maximumYears: null, explanation: "Stated in listing." }) };
+    const service = new MatchingService({ getProfile: vi.fn().mockResolvedValue(profile) }, { findById: vi.fn().mockResolvedValue(job) }, analyzer, true);
+    const match = await service.matchJob("user_1", "job_1");
+    expect(analyzer.parseJobRequirements).toHaveBeenCalledOnce();
+    expect(match.breakdown.skills.missing).toEqual(["Docker"]);
+    expect(match.breakdown.experience.score).toBe(75);
   });
 });

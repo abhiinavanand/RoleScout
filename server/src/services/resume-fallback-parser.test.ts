@@ -14,4 +14,13 @@ https://github.com/ada`);
     expect(profile.skills).toEqual(["TypeScript", "React", "Node.js", "PostgreSQL"]);
     expect(profile.links).toEqual([{ label: "GitHub", url: "https://github.com/ada" }]);
   });
+  it("keeps internship evidence separate from personal projects", () => {
+    const source = ["Experience", "Acme Feb. 2024 – Jun. 2024", "Backend Intern", "– Built REST APIs with Node.js", "Projects", "Job Tracker | TypeScript, React", "– Built a dashboard for saved jobs", "Portfolio | JavaScript", "– Created a portfolio site", "Education", "University"].join("\n");
+    const profile = parseResumeDeterministically(source);
+    expect(profile.experience).toHaveLength(1);
+    expect(profile.experience[0]).toMatchObject({ company: "Acme", role: "Backend Intern", kind: "internship", startDate: "Feb. 2024", endDate: "Jun. 2024", responsibilities: ["Built REST APIs with Node.js"] });
+    expect(source).toContain(profile.experience[0].evidence);
+    expect(profile.projects.map((project) => project.name)).toEqual(["Job Tracker", "Portfolio"]);
+    expect(profile.projects[0].technologies).toEqual(["TypeScript", "React"]);
+  });
 });

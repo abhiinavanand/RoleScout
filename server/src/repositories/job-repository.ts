@@ -1,5 +1,6 @@
 import type { Job, JobSearch, Prisma, PrismaClient } from "@prisma/client";
 import type { NormalizedJob, ProviderExecution } from "../types/jobs.js";
+import { createHash } from "node:crypto";
 
 export class JobRepository {
   constructor(private readonly database: PrismaClient) {}
@@ -111,6 +112,12 @@ export class JobRepository {
     });
   }
 
+  createResumeLocationSearch(userId: string, resumeId: string, query: string, location: string | undefined, filters: Prisma.InputJsonValue): Promise<JobSearch> {
+    const identity = createHash("sha256").update(`${resumeId}\0${location ?? ""}`).digest("hex");
+    const id = `auto-${identity}`;
+    return this.database.jobSearch.upsert({ where: { id }, create: { id, userId, query, location, filters }, update: {} });
+  }
+
   findSearchForUser(id: string, userId: string): Promise<JobSearch | null> {
     return this.database.jobSearch.findFirst({ where: { id, userId } });
   }
@@ -160,7 +167,7 @@ export class JobRepository {
 
   listPendingResumeSearches(limit = 100): Promise<Array<Pick<JobSearch, "id">>> {
     return this.database.jobSearch.findMany({
-      where: { sourceResumeId: { not: null }, processingStatus: "PENDING" },
+      where: { OR: [{ sourceResumeId: { not: null } }, { id: { startsWith: "auto-" } }], processingStatus: "PENDING" },
       select: { id: true },
       orderBy: { createdAt: "asc" },
       take: limit,

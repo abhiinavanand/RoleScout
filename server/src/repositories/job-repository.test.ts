@@ -80,3 +80,16 @@ describe("search result ownership and deletion", () => {
     expect(transaction.jobSearch.updateMany).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("resume location search identities", () => {
+  it("reuses the same search ID for the same resume and location", async () => {
+    const upsert = vi.fn().mockImplementation(async ({ create }: { create: { id: string } }) => create);
+    const repository = new JobRepository({ jobSearch: { upsert } } as unknown as PrismaClient);
+    const first = await repository.createResumeLocationSearch("user-1", "resume-1", "Engineer", "London", { page: 1, limit: 20 });
+    const second = await repository.createResumeLocationSearch("user-1", "resume-1", "Engineer", "London", { page: 1, limit: 20 });
+    const other = await repository.createResumeLocationSearch("user-1", "resume-1", "Engineer", "Paris", { page: 1, limit: 20 });
+    expect(first.id).toBe(second.id);
+    expect(other.id).not.toBe(first.id);
+    expect(upsert.mock.calls[0][0].update).toEqual({});
+  });
+});

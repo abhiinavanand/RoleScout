@@ -38,7 +38,7 @@ describe("configured marketplace providers", () => {
       "/v2/actors/owner~actor/runs", "/v2/actor-runs/run-1", "/v2/datasets/dataset-1/items",
     ]);
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer private-test-token");
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ query: "Engineer", maxItems: 20 });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ query: "Engineer", maxItems: 100 });
   });
 
   it("rejects malformed Actor dataset rows", async () => {

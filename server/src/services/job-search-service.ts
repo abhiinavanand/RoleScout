@@ -9,6 +9,9 @@ import type { JobSearchProvider } from "../providers/job-search/job-search-provi
 import { ProviderSearchError } from "../providers/job-search/job-search-orchestrator.js";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../utils/errors.js";
+import { normalizeLocationAlias } from "./location-search-service.js";
+import { resolveSearchLocation } from "./resolve-search-location.js";
+import { jobLocationCountryCode } from "./job-location-country.js";
 
 type JobSearchRepository = {
   createSearch: (userId: string, query: string, location: string | undefined, filters: Prisma.InputJsonValue) => Promise<{ id: string; processingStatus: string }>;
@@ -35,7 +38,7 @@ export class JobSearchService {
   }
 
   async createPendingSearch(userId: string, input: JobSearchParams) {
-    const plannedSearch = planJobSearch(jobSearchSchema.parse(input));
+    const plannedSearch = await resolveSearchLocation(userId, planJobSearch(jobSearchSchema.parse(input)));
     const filters: Prisma.InputJsonValue = toStoredSearchFilters(plannedSearch);
     return this.repository.createSearch(userId, plannedSearch.query, plannedSearch.location || undefined, filters);
   }
@@ -77,12 +80,14 @@ export class JobSearchService {
       const matchingJobs = normalizedJobs.filter((job) => {
         if (plannedSearch.remote && job.workplaceType !== "REMOTE") return false;
         if (plannedSearch.employmentType && job.employmentType !== plannedSearch.employmentType) return false;
-        const requestedCity = plannedSearch.location?.split(",")[0]?.trim().toLowerCase();
-        if (requestedCity && requestedCity !== "remote" && job.workplaceType !== "REMOTE") {
+        const listedCountry = jobLocationCountryCode(job.location ?? undefined);
+        if (plannedSearch.locationCountryCode && listedCountry && listedCountry !== plannedSearch.locationCountryCode) return false;
+        const requestedCity = plannedSearch.locationKind === "region" || plannedSearch.locationKind === "country" || plannedSearch.locationKind === "worldwide" || plannedSearch.locationKind === "custom"
+          ? "" : normalizeLocationAlias(plannedSearch.location?.split(",")[0] ?? "").toLowerCase();
+        if (requestedCity && requestedCity !== "remote" && !(plannedSearch.remote && job.workplaceType === "REMOTE")) {
           if (!job.location) return false;
-          const actualLocation = job.location.toLowerCase();
-          const cityAliases = requestedCity === "bangalore" ? ["bangalore", "bengaluru"] : [requestedCity];
-          if (!cityAliases.some((city) => actualLocation.includes(city))) return false;
+          const actualLocation = normalizeLocationAlias(job.location).toLowerCase();
+          if (!actualLocation.includes(requestedCity)) return false;
         }
         return true;
       });

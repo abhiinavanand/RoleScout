@@ -43,8 +43,21 @@ export const searchJobs: RequestHandler = async (request, response, next) => {
   }
 };
 
-export const getProviderCapabilities: RequestHandler = (_request, response) => {
-  response.json({ success: true, data: { providers: providerRegistry.capabilities } });
+export const getProviderCapabilities: RequestHandler = async (request, response, next) => {
+  try {
+    if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
+    const recentSearches = await repository.listSearches(request.user.id);
+    const lastExecution = new Map<string, { status: string; resultCount: number; completedAt: Date | null }>();
+    const executionSchema = z.object({ provider: z.string(), status: z.enum(["COMPLETED", "FAILED", "CANCELLED"]), resultCount: z.number().int().nonnegative() });
+    for (const search of recentSearches) {
+      if (!Array.isArray(search.providerExecutions)) continue;
+      for (const value of search.providerExecutions) {
+        const parsed = executionSchema.safeParse(value);
+        if (parsed.success && !lastExecution.has(parsed.data.provider)) lastExecution.set(parsed.data.provider, { status: parsed.data.status, resultCount: parsed.data.resultCount, completedAt: search.processingCompletedAt ?? search.processingFailedAt });
+      }
+    }
+    response.json({ success: true, data: { providers: providerRegistry.capabilities.map((capability) => ({ ...capability, lastExecution: lastExecution.get(capability.provider) ?? null })) } });
+  } catch (error) { next(error); }
 };
 
 export const getSearchStatus: RequestHandler = async (request, response, next) => {
@@ -53,7 +66,7 @@ export const getSearchStatus: RequestHandler = async (request, response, next) =
     const { id } = idSchema.parse(request.params);
     const search = await repository.findSearchForUser(id, request.user.id);
     if (!search) throw new AppError(404, "SEARCH_NOT_FOUND", "Search history entry not found.");
-    response.json({ success: true, data: { id: search.id, processingStatus: search.processingStatus, processingErrorCode: search.processingErrorCode, providerExecutions: search.providerExecutions ?? [] } });
+    response.json({ success: true, data: { id: search.id, location: search.location, processingStatus: search.processingStatus, processingErrorCode: search.processingErrorCode, providerExecutions: search.providerExecutions ?? [] } });
   } catch (error) {
     next(error);
   }

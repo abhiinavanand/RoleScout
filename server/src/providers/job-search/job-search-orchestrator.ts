@@ -92,9 +92,10 @@ export class JobSearchOrchestrator implements JobSearchProvider {
             httpRequests += 1;
             return fetch(url, { ...init, signal });
           };
-          const result = await this.runProvider(provider, params, () => { attempts += 1; }, request, options.signal);
+          const providerParams = { ...params, targetResults: Math.ceil((params.targetResults ?? 100) / selected.length) };
+          const result = await this.runProvider(provider, providerParams, () => { attempts += 1; }, request, options.signal);
           jobsByProvider[index] = result.jobs.map((job) => ({ ...job, source: provider.source }));
-          executions.set(index, { provider: provider.source, status: "COMPLETED", resultCount: result.jobs.length, durationMs: Date.now() - startedAt, attempts, httpRequests });
+          executions.set(index, { provider: provider.source, status: "COMPLETED", resultCount: result.jobs.length, durationMs: Date.now() - startedAt, attempts, httpRequests, coverage: result.coverage });
         } catch (error) {
           executions.set(index, {
             provider: provider.source,

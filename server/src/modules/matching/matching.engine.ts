@@ -15,8 +15,11 @@ export function calculateMatch(candidate: MatchingCandidate, job: MatchingJob): 
   const dimensions = Object.values(breakdown);
   const availableWeight = dimensions.filter((dimension) => dimension.available).reduce((total, dimension) => total + dimension.weight, 0);
   const weightedScore = dimensions.reduce((total, dimension) => total + (dimension.available ? (dimension.score ?? 0) * dimension.weight : 0), 0);
-  const score = availableWeight === 0 ? 0 : Math.round(weightedScore / availableWeight);
-  return { score: clamp(score), breakdown };
+  // Unknown dimensions are neutral rather than silently boosting a match based on one known skill.
+  const score = availableWeight === 0 ? 0 : Math.round((weightedScore + 50 * (MATCH_WEIGHT_TOTAL - availableWeight)) / MATCH_WEIGHT_TOTAL);
+  const recognizedSkills = breakdown.skills.matched.length + breakdown.skills.missing.length;
+  const confidence = Math.round(availableWeight * 0.7 + Math.min(recognizedSkills, 5) * 6);
+  return { score: clamp(score), confidence: clamp(confidence), breakdown };
 }
 
 function calculateSkills(candidate: MatchingCandidate, job: MatchingJob): SkillsMatchDimension {
@@ -40,7 +43,7 @@ function calculateSkills(candidate: MatchingCandidate, job: MatchingJob): Skills
 
 function calculateExperience(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {
   if (candidate.yearsOfExperience === null) return unavailable(MATCH_WEIGHTS.experience, "Candidate experience is unavailable.");
-  const range = parseExperienceRange(`${job.title} ${job.description}`);
+  const range = structuredExperienceRange(job.rawData) ?? parseExperienceRange(`${job.title} ${job.description}`);
   if (!range) return unavailable(MATCH_WEIGHTS.experience, "The job does not provide a recognizable experience requirement.");
   const years = candidate.yearsOfExperience;
   if (years >= range.minimum && (range.maximum === null || years <= range.maximum)) {
@@ -51,7 +54,7 @@ function calculateExperience(candidate: MatchingCandidate, job: MatchingJob): Ma
 }
 
 function calculateRole(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {
-  const candidateRoleText = [candidate.headline ?? "", ...(candidate.preferences?.targetRoles ?? []), ...candidate.experience.map((item) => `${item.role} ${item.name}`)].join(" ").trim();
+  const candidateRoleText = [...(candidate.preferences?.targetRoles ?? []), ...candidate.experience.map((item) => item.role), ...(/\b(b\.?tech|m\.?tech|bachelor|master|degree|university|college)\b/i.test(candidate.headline ?? "") ? [] : [candidate.headline ?? ""])].join(" ").trim();
   if (!candidateRoleText || !job.title.trim()) return unavailable(MATCH_WEIGHTS.role, "Candidate target role or job title is unavailable.");
   const candidateTokens = roleTokens(candidateRoleText);
   const jobTokens = roleTokens(job.title);
@@ -104,4 +107,13 @@ function locationTokens(value: string): Set<string> {
 
 function clamp(value: number): number {
   return Math.min(100, Math.max(0, value));
+}
+
+function structuredExperienceRange(value: unknown): { minimum: number; maximum: number | null } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.minimumYears !== "number" || !Number.isInteger(record.minimumYears) || record.minimumYears < 0) return null;
+  const maximum = record.maximumYears;
+  if (maximum !== null && maximum !== undefined && (typeof maximum !== "number" || !Number.isInteger(maximum) || maximum < record.minimumYears)) return null;
+  return { minimum: record.minimumYears, maximum: typeof maximum === "number" ? maximum : null };
 }
