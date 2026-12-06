@@ -293,6 +293,10 @@ Do not create fake analytics.
 
 ## 8. Resume Management
 
+Current Phase 4 work: resume extraction supports configurable OpenAI or Gemini JSON responses with Zod validation, bounded timeouts/output, one retry for transient HTTP failures, token usage logging, and deterministic fallback. Candidate job preferences are stored in an additive `CandidateProfile.preferences` JSON column and edited in Profile. Resume reparsing preserves those preferences. Matching compares role, work mode, employment type, relocation, and same-currency salary preferences only where listing data permits; excluded companies and keywords are removed from recommendations. Industry and preferred experience level are stored but not yet scored. A separate per-resume `ResumeAnalysis` stores extracted facts and extraction source, with an owner-scoped read API. Richer extraction, review details, and remaining Phase 4 work are still pending.
+
+Core MVP continuation: `ResumeAnalysis.facts` groups validated extraction into reviewable categories and leaves unknown industries or AI suggestions empty. A processed resume generates one idempotent job search when a provider is configured; users can preview a profile-derived plan and start another search after editing preferences. Existing deterministic recommendations rank persisted jobs. Job details offer an editable deterministic cover-letter and resume-summary draft from known facts. Scheduled discovery, notifications, semantic embeddings, exports, and assisted applications are deferred.
+
 Users can upload a resume.
 
 Supported formats:
@@ -871,6 +875,20 @@ Searches should be persisted so the system can provide:
 Avoid storing unnecessary duplicate copies of the same job.
 
 Use relationships between searches and jobs.
+
+### Current search-session architecture (December 2026)
+
+The implemented search flow creates a user-owned `JobSearch` in `PENDING` state and enqueues its ID. The job-discovery worker queries the `JobSearchProvider`, normalizes and deduplicates provider jobs, applies supported filters, and stores ordered `JobSearchResult` links. The links and `COMPLETED` state are committed in one PostgreSQL transaction. `Job` remains shared across searches; existing saved jobs and applications continue to reference it.
+
+`GET /api/v1/searches/:id/results` requires authentication and verifies search ownership before returning linked jobs with page, limit, fetched-result total, and processing status. Pending, processing, and failed searches return no jobs. The Discover page stores the search ID and submitted criteria in the URL so it can reopen a search after refresh or from search history. The global jobs endpoint remains available for other product features and is not used as a fallback for search-session results.
+
+The current SerpAPI Google Jobs adapter follows `next_page_token` for at most three pages, or about 30 raw jobs. Result counts represent fetched, filtered, deduplicated jobs, not the provider's estimated total. Remote-only results require explicit remote evidence; employment types are normalized and filtered locally. Experience level is only a provider query hint because the provider does not supply a reliable structured experience filter. Historical searches are not backfilled with guessed job links.
+
+The adapter accepts an explicit empty `jobs_results` array or SerpAPI's documented successful empty result state with an error message and no jobs array. Other malformed successful responses fail validation. The UI labels experience level as a search preference because it is not enforced against structured provider data.
+
+Phase 3 adds a registry for SerpAPI, Adzuna, configured Apify LinkedIn Actors, and configured Greenhouse, Lever, and Ashby company boards. The orchestrator runs configured sources concurrently with a shared per-search HTTP-request budget, timeout, bounded retry, and partial-success handling. Redis enforces configured minimum request intervals per provider platform across workers. SerpAPI pagination and retries, and Apify start, polling, dataset retrieval, and best-effort abort all consume the same budget. Apify starts are not automatically retried. Source selection is validated against configured capabilities before a search is enqueued. Search completion and provider execution summaries are written in the same transaction. Discover exposes source selection, execution status, and source-filtered search results. Conservative cross-provider deduplication requires matching canonical URL, company, title, and location; `JobProvenance` stores each matching source identity. Live provider verification remains pending and is separate from local Phase 3 completion.
+
+Processing attempts use an atomic claim with an attempt ID and an expiring lease. A completed search is terminal and returns its stored results on retry. The worker can recover a stalled processing attempt after its lease expires; stale attempts cannot commit associations or change completion status. Historical filters are parsed separately from strict new-request validation so unsupported legacy values remain visible for user review without breaking search history.
 
 ---
 

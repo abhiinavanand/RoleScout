@@ -1,6 +1,6 @@
 # RoleScout
 
-RoleScout is an AI-powered job discovery and matching platform. Phase 4 adds durable asynchronous resume processing and job discovery on top of the Phase 1–3 foundation.
+RoleScout is a job discovery and matching platform with asynchronous resume processing and search. Multi-provider discovery is under implementation; see `IMPLEMENTATION_PROGRESS.md` for the current scope and verification status.
 
 ## Features
 
@@ -40,13 +40,26 @@ npm install
 
 ## Environment Variables
 
-Set `NODE_ENV`, `PORT`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SECRET` (at least 32 characters), `CLIENT_URL`, `RESUME_STORAGE_PATH`, `MAX_RESUME_SIZE_BYTES`, and `WORKER_CONCURRENCY` in `.env`. `OPENAI_API_KEY` and `OPENAI_MODEL` are optional. Without an API key, deterministic parsing is used.
+Set `NODE_ENV`, `PORT`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SECRET` (at least 32 characters), `CLIENT_URL`, `RESUME_STORAGE_PATH`, `MAX_RESUME_SIZE_BYTES`, and `WORKER_CONCURRENCY` in `.env`. Resume extraction selects `RESUME_AI_PROVIDER=openai|gemini|none`; configure the matching `OPENAI_API_KEY` or `GEMINI_API_KEY` and model, or use deterministic parsing when unavailable. `RESUME_AI_TIMEOUT_MS` and `RESUME_AI_MAX_OUTPUT_TOKENS` bound requests and responses.
 
 Authentication uses an HTTP-only JWT cookie with a seven-day expiration and a server-side per-user session version. Logging out increments that version and invalidates all active sessions for the user, including sessions on other devices. Existing tokens are never logged.
 
-For job discovery, configure `JOB_SEARCH_API_KEY` with a SerpApi key and keep `JOB_SEARCH_PROVIDER=serpapi`. The key is server-side only and is never sent to the frontend. Without it, job searches return a clear configuration error rather than fake jobs.
+For job discovery, configure any supported source. `JOB_SEARCH_API_KEY` enables SerpAPI Google Jobs; `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` enable Adzuna; the Apify LinkedIn adapter requires `APIFY_API_TOKEN`, `APIFY_LINKEDIN_ACTOR_ID`, `APIFY_LINKEDIN_INPUT_TEMPLATE`, and `APIFY_LINKEDIN_FIELD_MAP`. `JOB_COMPANY_BOARDS` is a JSON array of `{ "provider": "greenhouse" | "lever" | "ashby", "boardId": "...", "companyName": "..." }` records; it configures specific company boards, not global search. All keys stay server-side. Unconfigured sources are disabled. Search returns a configuration error if none are enabled.
+
+`JOB_PROVIDER_CONCURRENCY` limits simultaneous provider calls. `JOB_PROVIDER_REQUEST_BUDGET` caps actual outbound provider HTTP attempts per search, including pagination, retries, Apify run polling, dataset retrieval, and a best-effort Actor abort. `JOB_PROVIDER_TIMEOUT_MS` bounds each provider attempt. `JOB_PROVIDER_RATE_LIMITS` is a JSON map of provider platforms to minimum milliseconds between requests; Redis coordinates these slots across workers. A value of zero disables spacing for that platform. If Redis is unavailable, requests fail instead of bypassing the configured limit. `APIFY_MAX_CHARGE_USD` and a 30-second Actor runtime bound a configured Actor run; setting an Apify token and Actor is an administrative choice to enable potentially billable requests. The Actor input template must be valid JSON and may include `{{query}}`, `{{location}}`, and `{{limit}}` inside JSON string values. The field map is a JSON object mapping `id`, `title`, `company`, and `url` plus optional fields to Actor dataset property names. Provider tests use mocked HTTP responses; no live requests or paid credits were used during implementation.
 
 ## Starting PostgreSQL and Redis
+
+For local development without Docker, install PostgreSQL and Redis locally (Postgres.app and Homebrew Redis are supported on macOS), then run:
+
+```bash
+npm install
+npm run dev:local
+```
+
+This creates `server/.env` when missing, starts local PostgreSQL and Redis if needed, creates the development database, applies migrations, and starts the API, worker, and frontend. Local service data and logs are stored in ignored `.local/`; services started by this script continue running after the app stops. Visit `http://localhost:5173`.
+
+Alternatively, use Docker for PostgreSQL and Redis:
 
 ```bash
 docker compose up -d postgres redis
@@ -56,7 +69,7 @@ docker compose up -d postgres redis
 
 ```bash
 npm run prisma:generate --workspace server
-npx prisma migrate deploy --schema server/prisma/schema.prisma
+cd server && npx prisma migrate deploy --schema prisma/schema.prisma
 ```
 
 For local schema development, use `npm run prisma:migrate --workspace server`.
@@ -66,6 +79,16 @@ For local schema development, use `npm run prisma:migrate --workspace server`.
 Authenticated users can upload PDF or DOCX files from `/resume`. Uploads return `202 Accepted` after the file and pending database record are created. The API enqueues only the resume ID; a separate worker extracts text, parses it, and saves the validated `CandidateProfile`. Poll `GET /api/v1/resumes/:id/status` until processing is complete. Files are held in the private local directory configured by `RESUME_STORAGE_PATH`; only safe storage keys are persisted in PostgreSQL.
 
 Resume uploads are limited to 10 MB by default. MIME type, extension, and basic file signatures are checked. Resume contents, extracted text, prompts, and secrets are not logged. External links found in resumes are stored but never fetched.
+
+OpenAI and Gemini resume adapters request JSON, validate the returned profile with Zod, retry at most once for HTTP 429 or server errors, and log token counts without resume text. Provider failures fall back to deterministic parsing. Candidate job preferences are edited on Profile and persist across resume reparsing. Preferences include target roles, industries, locations, work modes, employment types, experience levels, salary, relocation, and company/keyword exclusions. Matching uses selected roles, locations, work modes, employment types, relocation, and same-currency salary only when comparable listing data is present; excluded companies and keywords are omitted from recommendations. Industry and experience-level preferences are stored for later search planning and are not scored yet. Apply the additive `20261206110000_candidate_preferences` migration before starting the updated server.
+
+Each processed resume also stores its extracted facts and extraction source separately from the editable profile. `GET /api/v1/resumes/:id/analysis` requires ownership; deleting a resume removes its analysis while retaining the candidate profile. Apply the additive `20261206111500_resume_analysis` migration with the other migrations.
+
+Resume analysis now includes categorized skills, stated roles, experience, internships, education, projects, certifications, and seniority when present. Missing industries and suggestions stay empty. On successful resume processing, RoleScout builds a bounded search from the saved profile and queues one idempotent discovery search per resume when a job source is configured. Overview can preview and manually start a profile search after profile edits. Apply the additive `20261206113000_resume_driven_search` and `20261206114500_resume_facts` migrations. Recommendations rank persisted jobs using the user's profile; no fake jobs are generated.
+
+The discovery worker checks persisted pending resume searches on startup and once per minute. It re-enqueues them with the same deterministic BullMQ job ID if queueing was interrupted. Reparse compares the current profile with its previous stored extraction, preserves user edited fields and preferences, and refreshes unchanged fields. Experience and education can be edited through labeled form fields.
+
+Job details can prepare an editable cover letter and resume summary from known profile and listing facts. This deterministic draft is not saved, exported, or submitted; the user must review it before use.
 
 ## Resume and Profile API
 
@@ -77,10 +100,31 @@ Resume uploads are limited to 10 MB by default. MIME type, extension, and basic 
 - `GET /api/v1/profile` — read the authenticated user's candidate profile
 - `PUT /api/v1/profile` — validate and update the candidate profile
 - `POST /api/v1/profile/reparse` — explicitly regenerate the profile from the latest resume
+- `GET /api/v1/resumes/:id/analysis` — review the stored extraction and whether AI or deterministic parsing produced it
+- `GET /api/v1/profile/search-plan` — preview resume-driven search criteria and source availability
+- `POST /api/v1/profile/discover` — queue a new search from the reviewed profile
+- `POST /api/v1/jobs/:id/application-materials` — prepare an editable cover letter and summary
 
 ## Job Discovery
 
-The `/jobs` page sends an authenticated search request to `POST /api/v1/jobs/search`. The API creates a pending search and returns `202 Accepted`; the job-discovery worker runs the deterministic planner, queries SerpApi, validates and normalizes provider responses, deduplicates them, and upserts jobs into PostgreSQL. Poll `GET /api/v1/searches/:id/status` until complete, then read the persisted feed through `GET /api/v1/jobs`. `GET /api/v1/jobs/:id` serves job details and the original provider URL.
+Each new search now stores ordered associations to its fetched jobs in `JobSearchResult`. Apply the non-destructive migration before starting the updated API and worker:
+
+```bash
+npm run prisma:generate --workspace server
+cd server && npx prisma migrate deploy --schema prisma/schema.prisma
+```
+
+Historical searches have no result associations and therefore return zero results; no associations are invented. The authenticated `GET /api/v1/searches/:id/results?page=1&limit=20` endpoint returns that search's processing state, jobs, and exact fetched-result count. It enforces search ownership. Deleting a search cascades only to its associations, leaving shared jobs, saved jobs, and applications intact. The existing global `GET /api/v1/jobs` remains available for other features.
+
+Worker attempts claim a search with an attempt ID and a three-minute lease using a conditional database update. `COMPLETED` searches are terminal: a retry reads their existing results without querying SerpAPI. A stalled retry waits for the current attempt to complete or its lease to expire before reclaiming it. Only the current attempt can commit results or change status. Transient failures return to `PENDING` until the final queue attempt; terminal failures become `FAILED`. Search history tolerates legacy filter values, flags unsupported ones, and requires review before rerunning those criteria. New search requests continue to reject unsupported filters.
+
+Google Jobs pagination uses SerpAPI's `next_page_token` and fetches at most three provider pages (up to 30 raw jobs) per search. The API only paginates the filtered, deduplicated jobs actually fetched; it does not imply that additional provider results are available. Repeated tokens stop pagination. SerpAPI currently documents `start` as discontinued and `chips` as deprecated for Google Jobs ([provider documentation](https://serpapi.com/google-jobs-api)). Remote and experience terms are added to the provider query, with remote results additionally checked against explicit work-from-home evidence. Employment type is enforced against normalized provider schedule data. Experience levels are query hints because SerpAPI does not expose a reliable structured Google Jobs experience filter. Location is passed to the provider and non-remote results are checked against the requested city when one is supplied. Provider location labels may omit or vary the city, so some relevant jobs can be excluded.
+
+SerpAPI can report a successful empty search with a `Fully empty` result state and an `error` message while omitting `jobs_results`. The adapter accepts that documented case and an explicit empty `jobs_results` array, but rejects other malformed successful responses ([status and error documentation](https://serpapi.com/api-status-and-error-codes)). Automated provider tests use mocked responses and do not spend API credits.
+
+The `/jobs` page sends an authenticated search request to `POST /api/v1/jobs/search`. The API creates a pending search and returns `202 Accepted`; the job-discovery worker runs the deterministic planner, queries configured providers, validates and normalizes responses, deduplicates results, and upserts jobs into PostgreSQL. Poll `GET /api/v1/searches/:id/status` until complete, then read that search's jobs through `GET /api/v1/searches/:id/results`. The search ID and submitted filters are kept in the Discover URL for pagination, refresh, and search-history reopening. `GET /api/v1/jobs/:id` serves job details and the original provider URL.
+
+The Phase 3 search worker now runs configured providers concurrently with bounded retries and partial success. `GET /api/v1/jobs/providers` lists configured source capabilities. New search requests may select configured source IDs in `providers`; omitted selection uses every configured source. Status and results endpoints return per-source execution status, provider attempts, and actual HTTP requests. Results support `source` filtering while preserving their search-specific order. Exact cross-provider openings with matching canonical URL, company, title, and location share a search result; their source identities are stored in `JobProvenance`. Historical jobs gain provenance when rediscovered without changing saved-job or application IDs. Existing saved jobs and applications are not merged or deleted. Apply the additive provider-execution and provenance migrations before using the updated worker.
 
 Jobs use `source + externalId` as their primary identity. When a provider does not supply an ID, RoleScout uses a conservative fingerprint based on source, company, title, location, and job URL. Provider fields remain isolated from the internal `Job` model.
 
@@ -117,9 +161,9 @@ The endpoint evaluates a bounded set of up to 500 persisted jobs, sorts by match
 
 Authenticated analytics are available at `GET /api/v1/analytics/overview?range=7d|30d|90d|all` and in the `/analytics` UI. Metrics are calculated from the authenticated user's persisted saved jobs, applications, and job searches. The dashboard includes status counts, daily application activity, saved-job/application/search summaries, and rates.
 
-Rate formulas use the selected range and current application records: application rate is applications divided by saved jobs; interview, offer, and rejection rates are the corresponding current-status counts divided by applications. Rates return `null` and display “Not enough data” when the denominator is zero. The current schema does not associate persisted jobs with individual searches, so global job rows are never incorrectly presented as user-specific “jobs discovered”; that metric is returned as unavailable.
+Rate formulas use the selected range and current application records: application rate is applications divided by saved jobs; interview, offer, and rejection rates are the corresponding current-status counts divided by applications. Rates return `null` and display “Not enough data” when the denominator is zero. New searches now have job associations, but the analytics `jobsDiscovered` metric still returns unavailable. Its calculation has not been updated to account for historical searches without associations and potential duplicates across searches.
 
-Search history is user-owned and available at `/searches`, with rerun and delete actions. `GET /api/v1/searches/:id/status` enforces search ownership. Queue payloads contain only durable IDs, use deterministic job IDs, retry three times with exponential backoff, and retain completed/failed BullMQ records for bounded periods. `WORKER_CONCURRENCY` controls each worker's concurrency.
+Search history is user-owned and available at `/searches`, with reopen, rerun, and delete actions. `GET /api/v1/searches/:id/status` and `GET /api/v1/searches/:id/results` enforce search ownership. Queue payloads contain only durable IDs, use deterministic job IDs, retry three times with exponential backoff, and retain completed/failed BullMQ records for bounded periods. `WORKER_CONCURRENCY` controls each worker's concurrency.
 
 ## Running Backend
 
@@ -158,7 +202,15 @@ cd server && npx prisma validate --schema prisma/schema.prisma
 cd .. && npm run openapi:validate
 ```
 
-The server suite covers deterministic matching, normalization, provider failures, queue payloads, authentication/session revocation, repository ownership, analytics, recommendations, and a critical job-discovery workflow integration boundary. Provider tests mock `fetch`; no test requires a live SerpApi key. Database-backed end-to-end integration tests require an isolated PostgreSQL/Redis environment and are intentionally not run by the default unit suite.
+The server suite covers deterministic matching, normalization, provider failures, queue payloads, authentication/session revocation, repository ownership, analytics, recommendations, and a critical job-discovery workflow integration boundary. Provider tests mock `fetch`; no test requires a live SerpAPI key. The PostgreSQL search concurrency, deletion, ownership, and pagination tests run only when `TEST_DATABASE_URL` is set. Create a separate empty test database, apply migrations to it, then run:
+
+```bash
+export TEST_DATABASE_URL='postgresql://test-user@localhost:5432/rolescout_test'
+DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy --schema server/prisma/schema.prisma
+DATABASE_URL="$TEST_DATABASE_URL" npm test
+```
+
+Use a dedicated test database URL; the integration tests create and remove their own fixtures. They do not enqueue jobs or call SerpAPI.
 
 ## API documentation
 
@@ -187,7 +239,7 @@ The production environment requires `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`, `AU
 
 `GET /api/v1/metrics` exposes bounded Prometheus text metrics for HTTP requests, HTTP errors, durations, queue outcomes, search attempts/failures, and resume attempts/failures. Labels are limited to method, route, status code, and job type; credentials, personal data, and resource IDs are never labels. Metrics are process-local, so production deployments should scrape each API/worker process or aggregate them at the infrastructure layer.
 
-SerpApi requests have a 15-second timeout and at most one conservative retry for transient network, rate-limit, or 5xx failures. BullMQ remains the durable retry boundary with three attempts and exponential backoff; provider retries are deliberately bounded to avoid retry multiplication. Provider errors are classified without exposing raw responses or API keys.
+SerpAPI HTTP requests have a 15-second timeout and at most one conservative retry for transient network, rate-limit, or 5xx failures. Its pages and retries each consume the search's HTTP budget. Apify starts a bounded Actor run, waits for status at most three times, then reads a limited dataset; cancellation attempts to abort a running Actor. Apify provider calls are not automatically retried because another start could create a second billable run. BullMQ remains the durable retry boundary with three attempts and exponential backoff. Provider errors are classified without exposing raw responses or API keys.
 
 Redis is currently used for BullMQ and readiness checks. A shared job-search response cache was not added: search results are already persisted asynchronously, and adding a cache would require an explicit freshness/invalidation policy across independently deployed workers and users. This avoids serving stale or incorrectly scoped results.
 

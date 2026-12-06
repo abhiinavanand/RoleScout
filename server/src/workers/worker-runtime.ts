@@ -6,8 +6,8 @@ import { processResumeJob } from "../processors/resume-processor.js";
 import { processJobDiscovery } from "../processors/job-discovery-processor.js";
 import { prisma } from "../config/database.js";
 import { ResumeRepository } from "../repositories/resume-repository.js";
-import { JobRepository } from "../repositories/job-repository.js";
 import { incrementMetric, observeDuration } from "../observability/metrics.js";
+import { recoverPendingResumeSearches } from "../services/resume-discovery-recovery.js";
 
 function recordQueueDuration(job: Job | undefined, jobType: string): void {
   if (job?.processedOn && job.finishedOn) {
@@ -32,6 +32,20 @@ export function createWorkers() {
     connection: createBullRedisConnection(),
     concurrency: env.WORKER_CONCURRENCY,
   });
+  let recoveryRunning = false;
+  const runRecovery = async () => {
+    if (recoveryRunning) return;
+    recoveryRunning = true;
+    try {
+      await recoverPendingResumeSearches();
+    } catch (error) {
+      console.error(JSON.stringify({ event: "resume_discovery_recovery_failed", reason: error instanceof Error ? error.name : "unknown_error" }));
+    } finally {
+      recoveryRunning = false;
+    }
+  };
+  const recoveryTimer = setInterval(() => void runRecovery(), 60_000);
+  void runRecovery();
 
   resumeWorker.on("failed", async (job, error) => {
     recordQueueDuration(job, "resume_processing");
@@ -45,9 +59,6 @@ export function createWorkers() {
     recordQueueDuration(job, "job_discovery");
     incrementMetric("rolescout_queue_jobs_failed_total", { job_type: "job_discovery" });
     console.error(JSON.stringify({ event: "queue_job_failed", queue: QUEUE_NAMES.JOB_DISCOVERY, jobId: job?.id, attempt: job?.attemptsMade, message: error.message }));
-    if (job && (isFinalAttempt(job) || isPermanentFailure(error)) && typeof job.data.searchId === "string") {
-      await new JobRepository(prisma).markSearchFailed(job.data.searchId, "JOB_DISCOVERY_FAILED");
-    }
   });
   resumeWorker.on("completed", (job) => {
     recordQueueDuration(job, "resume_processing");
@@ -59,9 +70,10 @@ export function createWorkers() {
     incrementMetric("rolescout_queue_jobs_processed_total", { job_type: "job_discovery" });
     console.info(JSON.stringify({ event: "queue_job_completed", queue: QUEUE_NAMES.JOB_DISCOVERY, jobId: job.id }));
   });
-  return { resumeWorker, discoveryWorker };
+  return { resumeWorker, discoveryWorker, recoveryTimer };
 }
 
 export async function closeWorkers(workers: ReturnType<typeof createWorkers>): Promise<void> {
+  clearInterval(workers.recoveryTimer);
   await Promise.all([workers.resumeWorker.close(), workers.discoveryWorker.close()]);
 }

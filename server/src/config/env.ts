@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { z } from "zod";
 
+const optionalConfiguredValue = z.preprocess((value) => value === "" ? undefined : value, z.string().min(1).optional());
+
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -10,10 +12,28 @@ const environmentSchema = z.object({
   CLIENT_URL: z.string().url(),
   RESUME_STORAGE_PATH: z.string().min(1).default("./storage/resumes"),
   MAX_RESUME_SIZE_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
-  OPENAI_API_KEY: z.string().min(1).optional(),
+  OPENAI_API_KEY: optionalConfiguredValue,
   OPENAI_MODEL: z.string().min(1).default("gpt-4o-mini"),
-  JOB_SEARCH_API_KEY: z.string().min(1).optional(),
+  GEMINI_API_KEY: optionalConfiguredValue,
+  GEMINI_MODEL: z.string().min(1).default("gemini-2.5-flash"),
+  RESUME_AI_PROVIDER: z.enum(["openai", "gemini", "none"]).default("openai"),
+  RESUME_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(20000),
+  RESUME_AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(256).max(8192).default(3000),
+  JOB_SEARCH_API_KEY: optionalConfiguredValue,
   JOB_SEARCH_PROVIDER: z.enum(["serpapi"]).default("serpapi"),
+  ADZUNA_APP_ID: optionalConfiguredValue,
+  ADZUNA_APP_KEY: optionalConfiguredValue,
+  ADZUNA_COUNTRY: z.string().regex(/^[a-z]{2}$/).default("in"),
+  APIFY_API_TOKEN: optionalConfiguredValue,
+  APIFY_LINKEDIN_ACTOR_ID: optionalConfiguredValue,
+  APIFY_LINKEDIN_INPUT_TEMPLATE: optionalConfiguredValue,
+  APIFY_LINKEDIN_FIELD_MAP: optionalConfiguredValue,
+  APIFY_MAX_CHARGE_USD: z.coerce.number().positive().default(0.25),
+  JOB_COMPANY_BOARDS: z.string().default("[]"),
+  JOB_PROVIDER_CONCURRENCY: z.coerce.number().int().min(1).max(6).default(2),
+  JOB_PROVIDER_REQUEST_BUDGET: z.coerce.number().int().min(1).max(30).default(8),
+  JOB_PROVIDER_RATE_LIMITS: z.string().default('{"serpapi-google-jobs":1000,"adzuna":1000,"apify-linkedin":2000,"greenhouse":250,"lever":250,"ashby":250}'),
+  JOB_PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(2),
   TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),

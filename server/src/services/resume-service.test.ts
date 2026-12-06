@@ -22,7 +22,7 @@ const storedResume = (input: Partial<Resume> = {}): Resume => ({
 });
 
 function dependencies() {
-  const saved: { resume?: Resume; profile?: CandidateProfileData; removed?: string } = {};
+  const saved: { resume?: Resume; profile?: CandidateProfileData; analysisSource?: string; removed?: string } = {};
   const repository = {
     create: async (userId: string, input: Omit<Resume, "id" | "userId" | "createdAt" | "updatedAt">) => {
       saved.resume = storedResume({ userId, ...input });
@@ -32,6 +32,8 @@ function dependencies() {
     findForUser: async () => saved.resume ?? null,
     deleteForUser: async () => true,
     saveProfile: async (_userId: string, profile: CandidateProfileData) => { saved.profile = profile; return profile; },
+    saveExtractedProfile: async (_userId: string, profile: CandidateProfileData) => { saved.profile = profile; return profile; },
+    saveAnalysis: async (_userId: string, _resumeId: string, source: "ai" | "deterministic") => { saved.analysisSource = source; },
     markProcessing: async () => saved.resume!,
     markCompleted: async () => saved.resume!,
     markFailed: async () => saved.resume!,
@@ -55,6 +57,7 @@ describe("ResumeService", () => {
     const result = await service.upload("user_1", { originalname: "../resume.pdf", mimetype: "application/pdf", size: 12, buffer: Buffer.from("%PDF-") } as Express.Multer.File);
     expect(result.profile.email).toBe("ada@example.com");
     expect(result.profile.skills).toContain("React");
+    expect(dependenciesForTest.saved.analysisSource).toBe("deterministic");
     expect(result.resume.originalFileName).toBe("_resume.pdf");
   });
 

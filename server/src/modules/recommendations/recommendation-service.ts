@@ -57,7 +57,9 @@ export class RecommendationService {
     const savedJobSet = new Set(savedJobIds);
     const applicationByJobId = new Map(applicationStates.map((application) => [application.jobId, application.status]));
     const ranked = jobs
-      .filter((job) => job.title.trim().length > 0 && job.description.trim().length > 0)
+      .filter((job) => job.title.trim().length > 0 && job.description.trim().length > 0
+        && !candidate.preferences.excludedCompanies.some((company) => company.toLowerCase() === job.companyName.toLowerCase())
+        && !candidate.preferences.excludedKeywords.some((keyword) => `${job.title} ${job.description}`.toLowerCase().includes(keyword.toLowerCase())))
       .map((job) => ({
         job,
         match: calculateMatch(candidate, job),

@@ -27,6 +27,20 @@ export const linkSchema = z.object({
   url: z.string().url().max(500),
 });
 
+export const candidatePreferencesSchema = z.object({
+  targetRoles: z.array(z.string().trim().min(1).max(100)).max(30).default([]),
+  industries: z.array(z.string().trim().min(1).max(100)).max(30).default([]),
+  locations: z.array(z.string().trim().min(1).max(100)).max(30).default([]),
+  workModes: z.array(z.enum(["remote", "hybrid", "onsite"])).max(3).default([]),
+  employmentTypes: z.array(z.enum(["full-time", "part-time", "contract", "internship"])).max(4).default([]),
+  minimumSalary: z.number().nonnegative().nullable().default(null),
+  salaryCurrency: z.string().trim().length(3).nullable().default(null),
+  experienceLevels: z.array(z.enum(["entry", "mid", "senior"])).max(3).default([]),
+  willingToRelocate: z.boolean().default(false),
+  excludedCompanies: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
+  excludedKeywords: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
+}).default({ targetRoles: [], industries: [], locations: [], workModes: [], employmentTypes: [], minimumSalary: null, salaryCurrency: null, experienceLevels: [], willingToRelocate: false, excludedCompanies: [], excludedKeywords: [] });
+
 export const candidateProfileSchema = z.object({
   headline: z.string().trim().max(200).nullable().default(null),
   summary: z.string().trim().max(10000).nullable().default(null),
@@ -40,6 +54,7 @@ export const candidateProfileSchema = z.object({
   projects: z.array(profileItemSchema).max(100).default([]),
   certifications: z.array(profileItemSchema).max(100).default([]),
   links: z.array(linkSchema).max(50).default([]),
+  preferences: candidatePreferencesSchema,
 });
 
 export type CandidateProfileData = z.infer<typeof candidateProfileSchema>;

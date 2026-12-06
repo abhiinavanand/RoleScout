@@ -8,8 +8,8 @@ export function calculateMatch(candidate: MatchingCandidate, job: MatchingJob): 
     experience: calculateExperience(candidate, job),
     role: calculateRole(candidate, job),
     location: calculateLocation(candidate, job),
-    employmentType: unavailable(MATCH_WEIGHTS.employmentType, "Candidate employment preferences are not available."),
-    salary: unavailable(MATCH_WEIGHTS.salary, "Candidate salary preferences are not available."),
+    employmentType: calculateEmploymentType(candidate, job),
+    salary: calculateSalary(candidate, job),
   };
 
   const dimensions = Object.values(breakdown);
@@ -51,7 +51,7 @@ function calculateExperience(candidate: MatchingCandidate, job: MatchingJob): Ma
 }
 
 function calculateRole(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {
-  const candidateRoleText = [candidate.headline ?? "", ...candidate.experience.map((item) => `${item.role} ${item.name}`)].join(" ").trim();
+  const candidateRoleText = [candidate.headline ?? "", ...(candidate.preferences?.targetRoles ?? []), ...candidate.experience.map((item) => `${item.role} ${item.name}`)].join(" ").trim();
   if (!candidateRoleText || !job.title.trim()) return unavailable(MATCH_WEIGHTS.role, "Candidate target role or job title is unavailable.");
   const candidateTokens = roleTokens(candidateRoleText);
   const jobTokens = roleTokens(job.title);
@@ -62,16 +62,32 @@ function calculateRole(candidate: MatchingCandidate, job: MatchingJob): MatchDim
 }
 
 function calculateLocation(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {
-  const candidateLocation = candidate.location?.trim();
+  const candidateLocation = (candidate.preferences?.locations.join(" ") || candidate.location)?.trim();
   const jobLocation = job.location?.trim();
   const workplace = job.workplaceType?.toLowerCase() ?? "";
+  if (!candidateLocation && candidate.preferences?.workModes.includes("remote") && workplace.includes("remote")) return available(MATCH_WEIGHTS.location, 100, "Profile preference and job both indicate remote work.");
   if (!candidateLocation || (!jobLocation && !workplace)) return unavailable(MATCH_WEIGHTS.location, "Candidate or job location/work mode is unavailable.");
-  if (workplace.includes("remote") && candidateLocation.toLowerCase().includes("remote")) return available(MATCH_WEIGHTS.location, 100, "Both profile and job indicate remote work.");
+  if (workplace.includes("remote") && (candidate.preferences?.workModes.includes("remote") || candidateLocation.toLowerCase().includes("remote"))) return available(MATCH_WEIGHTS.location, 100, "Profile preference and job both indicate remote work.");
   if (jobLocation && [...locationTokens(candidateLocation)].some((token) => locationTokens(jobLocation).has(token))) {
     return available(MATCH_WEIGHTS.location, 100, "Candidate and job locations overlap.");
   }
   if (workplace.includes("remote")) return available(MATCH_WEIGHTS.location, 75, "The job is remote; precise candidate location compatibility is not required.");
+  if (candidate.preferences?.willingToRelocate) return available(MATCH_WEIGHTS.location, 60, "Locations differ, but the candidate is willing to relocate.");
   return available(MATCH_WEIGHTS.location, 25, "Candidate and job locations do not overlap.");
+}
+
+function calculateEmploymentType(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {
+  const preferences = candidate.preferences?.employmentTypes ?? [];
+  if (preferences.length === 0 || !job.employmentType) return unavailable(MATCH_WEIGHTS.employmentType, "Employment preference or job employment type is unavailable.");
+  const normalized = job.employmentType.toLowerCase().replace(/[\s_]+/g, "-");
+  return available(MATCH_WEIGHTS.employmentType, preferences.some((type) => normalized.includes(type)) ? 100 : 0, "Compared the selected employment types with the job listing.");
+}
+
+function calculateSalary(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {
+  const minimum = candidate.preferences?.minimumSalary;
+  if (minimum === null || minimum === undefined || job.salaryMax === null || !candidate.preferences?.salaryCurrency || !job.salaryCurrency) return unavailable(MATCH_WEIGHTS.salary, "A comparable salary preference or job salary range is unavailable.");
+  if (candidate.preferences.salaryCurrency.toUpperCase() !== job.salaryCurrency.toUpperCase()) return unavailable(MATCH_WEIGHTS.salary, "Salary currencies differ; no conversion was assumed.");
+  return available(MATCH_WEIGHTS.salary, job.salaryMax >= minimum ? 100 : 0, "Compared the job's maximum stated salary with the selected minimum in the same currency.");
 }
 
 function available(weight: number, score: number, reason: string): MatchDimension {

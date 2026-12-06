@@ -1,13 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import * as resumeApi from "../api/resumes";
+
+function ResumeFactsSummary({ facts }: { facts: resumeApi.ResumeFacts }) {
+  const groups = [
+    ["Technical skills", facts.technicalSkills],
+    ["Soft skills", facts.softSkills],
+    ["Languages", facts.programmingLanguages],
+    ["Frameworks", facts.frameworks],
+    ["Tools", facts.tools],
+    ["Relevant roles", facts.relevantRoles],
+    ["Education", facts.education],
+    ["Projects", facts.projects],
+    ["Certifications", facts.certifications],
+  ] as const;
+  return <div><h3>Extracted details to review</h3>{facts.professionalSummary && <p>{facts.professionalSummary}</p>}{groups.filter(([, values]) => values.length > 0).map(([label, values]) => <p key={label}><strong>{label}:</strong> {values.join(", ")}</p>)}{facts.experience.length > 0 && <p><strong>Experience:</strong> {facts.experience.map((item) => `${item.role}${item.company ? ` at ${item.company}` : ""}`).join(", ")}</p>}{facts.yearsOfExperience !== null && <p><strong>Years of experience:</strong> {facts.yearsOfExperience}</p>}{facts.seniority && <p><strong>Seniority stated in headline:</strong> {facts.seniority}</p>}<p className="muted">Check these extracted details and correct your candidate profile if needed. No inferred suggestions are treated as facts.</p></div>;
+}
 
 export function ResumePage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const client = useQueryClient();
   const [message, setMessage] = useState("");
+  const [dragOver, setDragOver] = useState(false);
   const [processingResumeId, setProcessingResumeId] = useState<string | null>(null);
   const resumes = useQuery({ queryKey: ["resumes"], queryFn: resumeApi.listResumes });
+  const profile = useQuery({ queryKey: ["profile"], queryFn: resumeApi.getProfile });
+  const latestCompletedResume = resumes.data?.resumes.find((resume) => resume.processingStatus === "COMPLETED");
+  const analysis = useQuery({ queryKey: ["resume-analysis", latestCompletedResume?.id], queryFn: () => resumeApi.getResumeAnalysis(latestCompletedResume?.id ?? ""), enabled: Boolean(latestCompletedResume) });
   const upload = useMutation({
     mutationFn: (file: File) => resumeApi.uploadResume(file),
     onSuccess: (data) => { setMessage("Processing resume..."); setProcessingResumeId(data.resume.id); client.invalidateQueries({ queryKey: ["resumes"] }); },
@@ -17,6 +37,8 @@ export function ResumePage() {
     if (status.data?.processingStatus === "COMPLETED") {
       setMessage("Resume processed and profile updated.");
       client.invalidateQueries({ queryKey: ["profile"] });
+      client.invalidateQueries({ queryKey: ["resumes"] });
+      client.invalidateQueries({ queryKey: ["resume-analysis"] });
     }
   }, [status.data?.processingStatus, client]);
   const remove = useMutation({ mutationFn: resumeApi.deleteResume, onSuccess: () => { setMessage("Resume deleted."); client.invalidateQueries({ queryKey: ["resumes"] }); } });
@@ -28,5 +50,5 @@ export function ResumePage() {
     }
     upload.mutate(file);
   }
-  return <main className="dashboard"><p className="eyebrow">Resume intelligence</p><h1>Your resume</h1><p className="lead">Upload a PDF or DOCX up to 10 MB. RoleScout extracts text and builds an editable profile.</p><section className="empty-panel"><input ref={inputRef} hidden type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => handleFile(event.target.files?.[0])} /><button className="primary-button" onClick={() => inputRef.current?.click()} disabled={upload.isPending}>{upload.isPending ? "Uploading..." : "Upload resume"}</button>{(message || upload.error || status.error) && <p className={upload.error || status.error ? "form-error" : "success-message"}>{upload.error?.message ?? status.error?.message ?? (status.data?.processingStatus === "FAILED" ? "Resume processing failed." : message)}</p>}<div className="resume-list">{resumes.isLoading && <p className="muted">Loading resumes...</p>}{resumes.error && <p className="form-error">{resumes.error.message}</p>}{!resumes.isLoading && !resumes.data?.resumes.length && <p className="muted">No resume uploaded yet.</p>}{resumes.data?.resumes.map((resume) => <article className="resume-row" key={resume.id}><div><strong>{resume.originalFileName}</strong><p className="muted">{new Date(resume.createdAt).toLocaleDateString()} · {(resume.fileSize / 1024 / 1024).toFixed(2)} MB · {processingResumeId === resume.id ? status.data?.processingStatus ?? resume.processingStatus : resume.processingStatus}</p></div><button className="button-link" onClick={() => remove.mutate(resume.id)} disabled={remove.isPending}>Delete</button></article>)}</div></section></main>;
+  return <main className="dashboard"><p className="eyebrow">Resume intelligence</p><h1>Resume</h1><p className="lead">Upload a PDF or DOCX up to 10 MB. RoleScout extracts text and builds an editable profile.</p><section className="empty-panel"><input ref={inputRef} hidden type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => handleFile(event.target.files?.[0])} /><div className={`upload-zone${dragOver ? " drag-over" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={(event) => { event.preventDefault(); setDragOver(false); handleFile(event.dataTransfer.files[0]); }}><h2>Drop your resume here</h2><button className="primary-button" onClick={() => inputRef.current?.click()} disabled={upload.isPending}>{upload.isPending ? "Uploading..." : "Choose file"}</button><p>PDF or DOCX · 10 MB maximum</p></div>{(message || upload.error || status.error || status.data?.processingStatus === "FAILED") && <p className={upload.error || status.error || status.data?.processingStatus === "FAILED" ? "form-error" : "success-message"} role="status">{upload.error?.message ?? status.error?.message ?? (status.data?.processingStatus === "FAILED" ? "Resume processing failed." : message)}</p>}<div className="resume-list">{resumes.isLoading && <p className="muted">Loading resumes...</p>}{resumes.error && <p className="form-error" role="alert">{resumes.error.message}</p>}{!resumes.isLoading && !resumes.data?.resumes.length && <p className="muted">No resume uploaded yet.</p>}{resumes.data?.resumes.map((resume) => <article className="resume-row" key={resume.id}><div><strong>{resume.originalFileName}</strong><p className="muted">{new Date(resume.createdAt).toLocaleDateString()} · {(resume.fileSize / 1024 / 1024).toFixed(2)} MB · {processingResumeId === resume.id ? status.data?.processingStatus ?? resume.processingStatus : resume.processingStatus}</p></div><button className="button-link" onClick={() => remove.mutate(resume.id)} disabled={remove.isPending}>Delete</button></article>)}</div></section><section className="panel resume-profile">{analysis.data?.analysis && <p className="muted">Latest analysis: {analysis.data.analysis.source === "ai" ? "AI extraction" : "Deterministic extraction"}. Review extracted facts and correct them in your profile.</p>}{analysis.data?.analysis.facts?.technicalSkills && <ResumeFactsSummary facts={analysis.data.analysis.facts} />}{analysis.error && <p className="form-error" role="alert">Could not load the latest resume analysis.</p>}<div className="section-heading"><div><p className="eyebrow">Extracted profile</p><h2>Candidate information</h2></div><Link to="/profile">Edit profile →</Link></div>{profile.isLoading && <p className="muted">Loading profile…</p>}{profile.error && <p className="form-error" role="alert">Could not load profile.</p>}{profile.data?.profile ? <><p>{profile.data.profile.headline || "No headline yet"}</p><p className="muted">{profile.data.profile.location || "Location not set"}</p><div className="skill-list">{profile.data.profile.skills.map((skill) => <span className="status-badge" key={skill}>{skill}</span>)}</div>{!profile.data.profile.skills.length && <p className="muted">No skills extracted yet. Add them in your profile.</p>}</> : !profile.isLoading && <p className="muted">Your profile will appear after resume processing.</p>}</section></main>;
 }

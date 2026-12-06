@@ -1,11 +1,12 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import type { JobSearchParams } from "../types/jobs.js";
+import { employmentTypeSchema, experienceLevelSchema, type JobSearchParams } from "../types/jobs.js";
 
 const storedSearchFiltersSchema = z.object({
   remote: z.boolean().nullable().optional(),
-  employmentType: z.string().nullable().optional(),
-  experienceLevel: z.string().nullable().optional(),
+  employmentType: z.preprocess((value) => value === "Full-time" ? "FULL_TIME" : value === "Part-time" ? "PART_TIME" : value === "Contract" ? "CONTRACTOR" : value === "Internship" ? "INTERN" : value, employmentTypeSchema.nullable().optional()),
+  experienceLevel: z.preprocess((value) => value === "Entry level" ? "ENTRY_LEVEL" : value === "Mid-level" ? "MID_LEVEL" : value === "Senior level" ? "SENIOR_LEVEL" : value, experienceLevelSchema.nullable().optional()),
+  providers: z.array(z.string().min(1).max(120)).min(1).max(50).optional(),
   page: z.number().int().positive().optional(),
   limit: z.number().int().positive().optional(),
 }).passthrough();
@@ -17,6 +18,7 @@ export function toStoredSearchFilters(search: JobSearchParams): Prisma.InputJson
     ...(search.remote !== undefined ? { remote: search.remote } : {}),
     ...(search.employmentType ? { employmentType: search.employmentType } : {}),
     ...(search.experienceLevel ? { experienceLevel: search.experienceLevel } : {}),
+    ...(search.providers ? { providers: search.providers } : {}),
     page: search.page,
     limit: search.limit,
   };
@@ -28,7 +30,39 @@ export function normalizeStoredSearchFilters(filters: unknown): Partial<Omit<Job
     ...(parsed.remote !== null && parsed.remote !== undefined ? { remote: parsed.remote } : {}),
     ...(parsed.employmentType !== null && parsed.employmentType !== undefined ? { employmentType: parsed.employmentType } : {}),
     ...(parsed.experienceLevel !== null && parsed.experienceLevel !== undefined ? { experienceLevel: parsed.experienceLevel } : {}),
+    ...(parsed.providers ? { providers: parsed.providers } : {}),
     ...(parsed.page !== undefined ? { page: parsed.page } : {}),
     ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
   };
+}
+
+export function parseHistoricalSearchFilters(value: unknown): { filters: Partial<Omit<JobSearchParams, "query" | "location">>; unsupportedFilters: string[] } {
+  const record = z.record(z.string(), z.unknown()).safeParse(value);
+  if (!record.success) return { filters: {}, unsupportedFilters: ["stored filters"] };
+  const raw = record.data;
+  const filters: Partial<Omit<JobSearchParams, "query" | "location">> = {};
+  const unsupportedFilters: string[] = [];
+  if (typeof raw.remote === "boolean") filters.remote = raw.remote;
+  else if (raw.remote != null) unsupportedFilters.push("remote preference");
+  if (raw.employmentType != null) {
+    const employment = storedSearchFiltersSchema.shape.employmentType.safeParse(raw.employmentType);
+    if (employment.success && employment.data) filters.employmentType = employment.data;
+    else unsupportedFilters.push("employment type");
+  }
+  if (raw.experienceLevel != null) {
+    const experience = storedSearchFiltersSchema.shape.experienceLevel.safeParse(raw.experienceLevel);
+    if (experience.success && experience.data) filters.experienceLevel = experience.data;
+    else unsupportedFilters.push("experience level");
+  }
+  if (raw.providers != null) {
+    const providers = storedSearchFiltersSchema.shape.providers.safeParse(raw.providers);
+    if (providers.success && providers.data) filters.providers = providers.data;
+    else unsupportedFilters.push("providers");
+  }
+  for (const key of ["page", "limit"] as const) {
+    const parsed = z.number().int().positive().safeParse(raw[key]);
+    if (parsed.success) filters[key] = parsed.data;
+    else if (raw[key] != null) unsupportedFilters.push(key);
+  }
+  return { filters, unsupportedFilters };
 }

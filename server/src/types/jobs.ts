@@ -1,12 +1,16 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 
+export const employmentTypeSchema = z.enum(["FULL_TIME", "PART_TIME", "CONTRACTOR", "INTERN"]);
+export const experienceLevelSchema = z.enum(["ENTRY_LEVEL", "MID_LEVEL", "SENIOR_LEVEL"]);
+
 export const jobSearchSchema = z.object({
   query: z.string().trim().min(1).max(200),
   location: z.string().trim().max(200).optional().default(""),
   remote: z.boolean().optional(),
-  employmentType: z.string().trim().max(50).optional(),
-  experienceLevel: z.string().trim().max(50).optional(),
+  employmentType: employmentTypeSchema.optional(),
+  experienceLevel: experienceLevelSchema.optional(),
+  providers: z.array(z.string().min(1).max(120)).min(1).max(50).optional(),
   page: z.coerce.number().int().min(1).max(100).optional().default(1),
   limit: z.coerce.number().int().min(1).max(50).optional().default(20),
 });
@@ -42,9 +46,11 @@ export type NormalizedJob = {
   expiresAt: Date | null;
   sourceUrl: string | null;
   rawData: Prisma.InputJsonValue | null;
+  provenance?: Array<{ source: string; externalId: string; jobUrl: string }>;
 };
 
 export type ProviderJob = {
+  source?: string;
   externalId: string;
   title: string;
   companyName: string;
@@ -68,4 +74,15 @@ export type ProviderSearchResult = {
   jobs: ProviderJob[];
   hasNextPage: boolean;
   total?: number;
+  executions?: ProviderExecution[];
+};
+
+export type ProviderExecution = {
+  provider: string;
+  status: "COMPLETED" | "FAILED" | "CANCELLED";
+  resultCount: number;
+  durationMs: number;
+  attempts: number;
+  httpRequests: number;
+  errorCode?: string;
 };

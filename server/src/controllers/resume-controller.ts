@@ -7,6 +7,7 @@ import { ResumeService } from "../services/resume-service.js";
 import { candidateProfileSchema } from "../types/profile.js";
 import { AppError } from "../utils/errors.js";
 import { enqueueResumeProcessing } from "../jobs/resume-jobs.js";
+import { ResumeDiscoveryService } from "../services/resume-discovery-service.js";
 
 const repository = new ResumeRepository(prisma);
 const resumeService = new ResumeService(repository);
@@ -61,6 +62,18 @@ export const getResumeStatus: RequestHandler = async (request, response, next) =
   }
 };
 
+export const getResumeAnalysis: RequestHandler = async (request, response, next) => {
+  try {
+    if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
+    const { id } = idSchema.parse(request.params);
+    const analysis = await repository.getAnalysis(request.user.id, id);
+    if (!analysis) throw new AppError(404, "ANALYSIS_NOT_FOUND", "Resume analysis not found.");
+    response.json({ success: true, data: { analysis: { resumeId: analysis.resumeId, source: analysis.source, extractedProfile: analysis.extractedProfile, facts: analysis.facts, updatedAt: analysis.updatedAt } } });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const deleteResume: RequestHandler = async (request, response, next) => {
   try {
     if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
@@ -96,7 +109,8 @@ export const updateProfile: RequestHandler = async (request, response, next) => 
 export const reparseProfile: RequestHandler = async (request, response, next) => {
   try {
     if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
-    const profile = await resumeService.reparse(request.user.id);
+    await resumeService.reparse(request.user.id);
+    const profile = await repository.getProfile(request.user.id);
     response.json({ success: true, data: { profile } });
   } catch (error) {
     next(error);
@@ -104,3 +118,18 @@ export const reparseProfile: RequestHandler = async (request, response, next) =>
 };
 
 export const resumeUploadLimit = env.MAX_RESUME_SIZE_BYTES;
+
+export const getProfileSearchPlan: RequestHandler = async (request, response, next) => {
+  try {
+    if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
+    response.json({ success: true, data: await new ResumeDiscoveryService().preview(request.user.id) });
+  } catch (error) { next(error); }
+};
+
+export const startProfileDiscovery: RequestHandler = async (request, response, next) => {
+  try {
+    if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
+    const search = await new ResumeDiscoveryService().startForUser(request.user.id);
+    response.status(202).json({ success: true, data: { searchId: search.id, processingStatus: search.processingStatus } });
+  } catch (error) { next(error); }
+};

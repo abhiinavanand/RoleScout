@@ -10,3 +10,4 @@ coverage/
 *.key
 credentials.json
 storage/
+.local/

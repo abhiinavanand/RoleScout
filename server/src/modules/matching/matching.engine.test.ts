@@ -64,6 +64,15 @@ describe("calculateMatch", () => {
     expect(result.score).toBeGreaterThan(0);
   });
 
+  it("uses explicit employment and salary preferences only with comparable job data", () => {
+    const preferred: MatchingCandidate = { ...candidate, preferences: { targetRoles: ["Backend Engineer"], industries: [], locations: ["Raipur"], workModes: ["onsite"], employmentTypes: ["full-time"], minimumSalary: 100000, salaryCurrency: "INR", experienceLevels: [], willingToRelocate: false, excludedCompanies: [], excludedKeywords: [] } };
+    const result = calculateMatch(preferred, job({ salaryMax: 120000, salaryCurrency: "INR" }));
+    expect(result.breakdown.employmentType.score).toBe(100);
+    expect(result.breakdown.salary.score).toBe(100);
+    expect(calculateMatch(preferred, job({ salaryMax: 120000, salaryCurrency: "USD" })).breakdown.salary.available).toBe(false);
+    expect(calculateMatch(preferred, job({ employmentType: "contract", salaryMax: 90000, salaryCurrency: "INR" })).breakdown.employmentType.score).toBe(0);
+  });
+
   it("uses structured raw skill requirements when available", () => {
     const result = calculateMatch(candidate, job({ rawData: { requiredSkills: ["TS", "Docker"] }, description: "2 years experience." }));
     expect(result.breakdown.skills.matched).toEqual(["TypeScript"]);

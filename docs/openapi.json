@@ -50,15 +50,28 @@
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "get": { "tags": ["Resumes"], "security": [{ "cookieAuth": [] }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "$ref": "#/components/responses/NotFound" } } }
     },
+    "/api/v1/resumes/{id}/analysis": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": { "tags": ["Resumes"], "security": [{ "cookieAuth": [] }], "summary": "Get the authenticated user's stored resume extraction", "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "$ref": "#/components/responses/NotFound" } } }
+    },
     "/api/v1/profile": {
       "get": { "tags": ["Profile"], "security": [{ "cookieAuth": [] }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" } } },
       "put": { "tags": ["Profile"], "security": [{ "cookieAuth": [] }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "422": { "$ref": "#/components/responses/ValidationError" } } }
     },
     "/api/v1/profile/reparse": {
-      "post": { "tags": ["Profile"], "security": [{ "cookieAuth": [] }], "responses": { "202": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "$ref": "#/components/responses/NotFound" } } }
+      "post": { "tags": ["Profile"], "security": [{ "cookieAuth": [] }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "$ref": "#/components/responses/NotFound" } } }
+    },
+    "/api/v1/profile/search-plan": {
+      "get": { "tags": ["Profile"], "security": [{ "cookieAuth": [] }], "summary": "Preview a search derived from the candidate profile", "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
+    "/api/v1/profile/discover": {
+      "post": { "tags": ["Profile"], "security": [{ "cookieAuth": [] }], "summary": "Queue discovery from the candidate profile", "responses": { "202": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "422": { "$ref": "#/components/responses/ValidationError" }, "503": { "description": "No job source is configured" } } }
     },
     "/api/v1/jobs/search": {
       "post": { "tags": ["Jobs"], "security": [{ "cookieAuth": [] }], "summary": "Create an asynchronous job search", "requestBody": { "$ref": "#/components/requestBodies/JobSearch" }, "responses": { "202": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "422": { "$ref": "#/components/responses/ValidationError" }, "429": { "$ref": "#/components/responses/RateLimited" } } }
+    },
+    "/api/v1/jobs/providers": {
+      "get": { "tags": ["Jobs"], "security": [{ "cookieAuth": [] }], "summary": "List configured job-source capabilities", "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
     },
     "/api/v1/jobs": {
       "get": { "tags": ["Jobs"], "security": [{ "cookieAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/Limit" }, { "in": "query", "name": "keyword", "schema": { "type": "string" } }, { "in": "query", "name": "location", "schema": { "type": "string" } }, { "in": "query", "name": "workplaceType", "schema": { "type": "string" } }, { "in": "query", "name": "employmentType", "schema": { "type": "string" } }, { "in": "query", "name": "source", "schema": { "type": "string" } }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "422": { "$ref": "#/components/responses/ValidationError" } } }
@@ -71,6 +84,10 @@
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "get": { "tags": ["Jobs"], "security": [{ "cookieAuth": [] }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "$ref": "#/components/responses/NotFound" } } }
     },
+    "/api/v1/jobs/{id}/application-materials": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": { "tags": ["Jobs"], "security": [{ "cookieAuth": [] }], "summary": "Prepare editable application draft from profile and job facts", "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "$ref": "#/components/responses/NotFound" }, "422": { "$ref": "#/components/responses/ValidationError" } } }
+    },
     "/api/v1/searches": {
       "get": { "tags": ["Searches"], "security": [{ "cookieAuth": [] }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
     },
@@ -81,6 +98,10 @@
     "/api/v1/searches/{id}/status": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "get": { "tags": ["Searches"], "security": [{ "cookieAuth": [] }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "$ref": "#/components/responses/NotFound" } } }
+    },
+    "/api/v1/searches/{id}/results": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": { "tags": ["Searches"], "summary": "List jobs fetched for an owned search session", "security": [{ "cookieAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/Page" }, { "in": "query", "name": "limit", "schema": { "type": "integer", "minimum": 1, "maximum": 50 } }, { "in": "query", "name": "source", "schema": { "type": "string", "maxLength": 120 } }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "$ref": "#/components/responses/NotFound" }, "422": { "$ref": "#/components/responses/ValidationError" } } }
     },
     "/api/v1/recommendations/jobs": {
       "get": { "tags": ["Recommendations"], "security": [{ "cookieAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/PageSize" }], "responses": { "200": { "$ref": "#/components/responses/Success" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "422": { "$ref": "#/components/responses/ValidationError" } } }
@@ -125,7 +146,7 @@
     "schemas": {
       "RegisterRequest": { "type": "object", "required": ["name", "email", "password"], "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 100 }, "email": { "type": "string", "format": "email" }, "password": { "type": "string", "minLength": 8 } } },
       "LoginRequest": { "type": "object", "required": ["email", "password"], "properties": { "email": { "type": "string", "format": "email" }, "password": { "type": "string" } } },
-      "JobSearchRequest": { "type": "object", "required": ["query"], "properties": { "query": { "type": "string", "minLength": 1, "maxLength": 200 }, "location": { "type": "string", "maxLength": 200 }, "remote": { "type": "boolean" }, "employmentType": { "type": "string", "maxLength": 50 }, "experienceLevel": { "type": "string", "maxLength": 50 }, "page": { "type": "integer", "minimum": 1, "maximum": 100 }, "limit": { "type": "integer", "minimum": 1, "maximum": 50 } } },
+      "JobSearchRequest": { "type": "object", "required": ["query"], "properties": { "query": { "type": "string", "minLength": 1, "maxLength": 200 }, "location": { "type": "string", "maxLength": 200 }, "remote": { "type": "boolean" }, "employmentType": { "type": "string", "enum": ["FULL_TIME", "PART_TIME", "CONTRACTOR", "INTERN"] }, "experienceLevel": { "type": "string", "enum": ["ENTRY_LEVEL", "MID_LEVEL", "SENIOR_LEVEL"] }, "providers": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "type": "string", "maxLength": 120 } }, "page": { "type": "integer", "minimum": 1, "maximum": 100 }, "limit": { "type": "integer", "minimum": 1, "maximum": 50 } } },
       "ApiResponse": { "type": "object", "required": ["success"], "properties": { "success": { "type": "boolean" }, "data": { "type": "object" }, "error": { "type": "object" } } }
     },
     "responses": {

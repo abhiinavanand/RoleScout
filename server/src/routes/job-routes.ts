@@ -1,16 +1,19 @@
 import { Router } from "express";
 import { requireAuthentication } from "../middleware/authentication.js";
-import { deleteSearch, getJob, getJobMatch, getSearchStatus, listJobs, listSearches, searchJobs } from "../controllers/job-controller.js";
+import { deleteSearch, getJob, getJobMatch, getProviderCapabilities, getSearchStatus, getSearchResults, listJobs, listSearches, prepareApplicationMaterials, searchJobs } from "../controllers/job-controller.js";
 
 export const jobRoutes = Router();
 jobRoutes.use(requireAuthentication);
 jobRoutes.post("/search", searchJobs);
+jobRoutes.get("/providers", getProviderCapabilities);
 jobRoutes.get("/", listJobs);
 jobRoutes.get("/:id/match", getJobMatch);
+jobRoutes.post("/:id/application-materials", prepareApplicationMaterials);
 jobRoutes.get("/:id", getJob);
 
 export const searchRoutes = Router();
 searchRoutes.use(requireAuthentication);
 searchRoutes.get("/", listSearches);
 searchRoutes.get("/:id/status", getSearchStatus);
+searchRoutes.get("/:id/results", getSearchResults);
 searchRoutes.delete("/:id", deleteSearch);

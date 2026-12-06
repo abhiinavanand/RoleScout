@@ -1,5 +1,9 @@
-import type { CandidateProfile, PrismaClient, Resume } from "@prisma/client";
+import type { CandidateProfile, PrismaClient, Resume, ResumeAnalysis } from "@prisma/client";
 import type { CandidateProfileData } from "../types/profile.js";
+import type { ResumeFacts } from "../services/resume-facts.js";
+import { candidateProfileSchema } from "../types/profile.js";
+
+const extractedFields = ["headline", "summary", "location", "email", "phone", "yearsOfExperience", "education", "skills", "experience", "projects", "certifications", "links"] as const;
 
 export class ResumeRepository {
   constructor(private readonly database: PrismaClient) {}
@@ -49,11 +53,41 @@ export class ResumeRepository {
     return this.database.candidateProfile.findUnique({ where: { userId } });
   }
 
-  saveProfile(userId: string, profile: CandidateProfileData): Promise<CandidateProfile> {
+  getAnalysis(userId: string, resumeId: string): Promise<ResumeAnalysis | null> {
+    return this.database.resumeAnalysis.findFirst({ where: { userId, resumeId } });
+  }
+
+  saveAnalysis(userId: string, resumeId: string, source: "ai" | "deterministic", profile: CandidateProfileData, facts: ResumeFacts): Promise<ResumeAnalysis> {
+    return this.database.resumeAnalysis.upsert({
+      where: { resumeId },
+      create: { userId, resumeId, source, extractedProfile: profile, facts },
+      update: { source, extractedProfile: profile, facts },
+    });
+  }
+
+  saveProfile(userId: string, profile: CandidateProfileData, preservePreferences = false): Promise<CandidateProfile> {
+    const { preferences, ...resumeFields } = profile;
     return this.database.candidateProfile.upsert({
       where: { userId },
       create: { userId, ...profile },
-      update: { ...profile },
+      update: preservePreferences ? resumeFields : { ...profile, preferences },
     });
+  }
+
+  saveExtractedProfile(userId: string, extracted: CandidateProfileData): Promise<CandidateProfile> {
+    return this.database.$transaction(async (transaction) => {
+      const current = await transaction.candidateProfile.findUnique({ where: { userId } });
+      if (!current) return transaction.candidateProfile.create({ data: { userId, ...extracted } });
+      const previousAnalysis = await transaction.resumeAnalysis.findFirst({ where: { userId }, orderBy: { updatedAt: "desc" } });
+      const baseline = previousAnalysis ? candidateProfileSchema.safeParse(previousAnalysis.extractedProfile) : null;
+      const currentData = candidateProfileSchema.parse(current);
+      const merged = { ...extracted, preferences: currentData.preferences };
+      for (const field of extractedFields) {
+        if (!baseline?.success || JSON.stringify(currentData[field]) !== JSON.stringify(baseline.data[field])) {
+          Object.assign(merged, { [field]: currentData[field] });
+        }
+      }
+      return transaction.candidateProfile.update({ where: { userId }, data: merged });
+    }, { isolationLevel: "Serializable" });
   }
 }
