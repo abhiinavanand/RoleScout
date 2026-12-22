@@ -1,13 +1,15 @@
 import { Worker, type Job } from "bullmq";
 import { env } from "../config/env.js";
 import { QUEUE_NAMES } from "../queues/queue-names.js";
-import { createBullRedisConnection } from "../queues/queue-config.js";
+import { createBullRedisConnection, jobDiscoveryQueue } from "../queues/queue-config.js";
 import { processResumeJob } from "../processors/resume-processor.js";
 import { processJobDiscovery } from "../processors/job-discovery-processor.js";
 import { prisma } from "../config/database.js";
 import { ResumeRepository } from "../repositories/resume-repository.js";
 import { incrementMetric, observeDuration } from "../observability/metrics.js";
-import { recoverPendingResumeSearches } from "../services/resume-discovery-recovery.js";
+import { recoverPendingSearches } from "../services/resume-discovery-recovery.js";
+import { DiscoveryScheduleService } from "../services/discovery-schedule-service.js";
+import { NotificationService } from "../services/notification-service.js";
 
 function recordQueueDuration(job: Job | undefined, jobType: string): void {
   if (job?.processedOn && job.finishedOn) {
@@ -33,13 +35,26 @@ export function createWorkers() {
     concurrency: env.WORKER_CONCURRENCY,
   });
   let recoveryRunning = false;
+  const schedules = new DiscoveryScheduleService();
+  const notifications = new NotificationService();
+  let notificationCheckRunning = false;
+  const reconcileNotifications = async () => {
+    if (notificationCheckRunning) return;
+    notificationCheckRunning = true;
+    try { await notifications.reconcile(); }
+    catch (error) { console.error(JSON.stringify({ event: "notification_reconcile_failed", reason: error instanceof Error ? error.name : "unknown_error" })); }
+    finally { notificationCheckRunning = false; }
+  };
+  const notificationTimer = setInterval(() => void reconcileNotifications(), 300_000);
+  void reconcileNotifications();
   const runRecovery = async () => {
     if (recoveryRunning) return;
     recoveryRunning = true;
     try {
-      await recoverPendingResumeSearches();
+      if (!(await jobDiscoveryQueue.isPaused())) await recoverPendingSearches();
+      await schedules.tick();
     } catch (error) {
-      console.error(JSON.stringify({ event: "resume_discovery_recovery_failed", reason: error instanceof Error ? error.name : "unknown_error" }));
+      console.error(JSON.stringify({ event: "search_recovery_failed", reason: error instanceof Error ? error.name : "unknown_error" }));
     } finally {
       recoveryRunning = false;
     }
@@ -70,10 +85,11 @@ export function createWorkers() {
     incrementMetric("rolescout_queue_jobs_processed_total", { job_type: "job_discovery" });
     console.info(JSON.stringify({ event: "queue_job_completed", queue: QUEUE_NAMES.JOB_DISCOVERY, jobId: job.id }));
   });
-  return { resumeWorker, discoveryWorker, recoveryTimer };
+  return { resumeWorker, discoveryWorker, recoveryTimer, notificationTimer };
 }
 
 export async function closeWorkers(workers: ReturnType<typeof createWorkers>): Promise<void> {
   clearInterval(workers.recoveryTimer);
+  clearInterval(workers.notificationTimer);
   await Promise.all([workers.resumeWorker.close(), workers.discoveryWorker.close()]);
 }

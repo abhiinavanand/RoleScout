@@ -49,6 +49,7 @@ function requestWithDeadline(provider: JobSearchProvider, params: JobSearchParam
 
 export class JobSearchOrchestrator implements JobSearchProvider {
   readonly source = "multi-provider";
+  readonly supportsProgressiveResults = true;
 
   constructor(
     private readonly providers: readonly JobSearchProvider[],
@@ -60,7 +61,12 @@ export class JobSearchOrchestrator implements JobSearchProvider {
     }
   }
 
-  async searchJobs(params: JobSearchParams, options: { signal?: AbortSignal } = {}): Promise<ProviderSearchResult> {
+  async searchJobs(params: JobSearchParams, options: {
+    signal?: AbortSignal;
+    previousExecutions?: ProviderExecution[];
+    onProviderStarted?: (execution: ProviderExecution) => Promise<void>;
+    onProviderOutcome?: (execution: ProviderExecution, jobs: ProviderJob[]) => Promise<void>;
+  } = {}): Promise<ProviderSearchResult> {
     const requested = params.providers ? new Set(params.providers) : null;
     const selected = requested ? this.providers.filter((provider) => requested.has(provider.source)) : this.providers;
     if (requested && selected.length !== requested.size) {
@@ -69,16 +75,28 @@ export class JobSearchOrchestrator implements JobSearchProvider {
     if (!selected.length) throw new AppError(503, "NO_JOB_PROVIDERS_CONFIGURED", "No job search provider is configured.");
     const jobsByProvider: ProviderJob[][] = Array.from({ length: selected.length }, () => []);
     const executions = new Map<number, ProviderExecution>();
+    const previousExecutions = new Map(options.previousExecutions?.map((execution) => [execution.provider, execution]) ?? []);
     let nextIndex = 0;
-    let requestsUsed = 0;
+    let requestsUsed = selected.reduce((total, provider) => total + (previousExecutions.get(provider.source)?.httpRequests ?? 0), 0);
 
     const worker = async () => {
       while (nextIndex < selected.length) {
         const index = nextIndex++;
         const provider = selected[index];
+        const previous = previousExecutions.get(provider.source);
+        if (previous?.status === "COMPLETED" || (provider.retrySafe === false && previous && (previous.status === "RUNNING" || previous.httpRequests > 0 || previous.errorCode === "PROVIDER_INTERRUPTED"))) {
+          const execution: ProviderExecution = previous.status === "RUNNING"
+            ? { ...previous, status: "FAILED", errorCode: "PROVIDER_INTERRUPTED", durationMs: Date.now() - new Date(previous.startedAt ?? Date.now()).getTime() }
+            : previous;
+          executions.set(index, execution);
+          if (previous.status === "RUNNING") await options.onProviderOutcome?.(execution, []);
+          continue;
+        }
         const startedAt = Date.now();
-        let attempts = 0;
-        let httpRequests = 0;
+        const startedAtIso = new Date(startedAt).toISOString();
+        let attempts = previous?.attempts ?? 0;
+        let httpRequests = previous?.httpRequests ?? 0;
+        await options.onProviderStarted?.({ provider: provider.source, status: "RUNNING", resultCount: 0, durationMs: 0, attempts, httpRequests, startedAt: startedAtIso });
         try {
           if (options.signal?.aborted) throw new AppError(499, "SEARCH_CANCELLED", "Search was cancelled.");
           const request = async (url: string, init: RequestInit = {}) => {
@@ -90,12 +108,14 @@ export class JobSearchOrchestrator implements JobSearchProvider {
             }
             requestsUsed += 1;
             httpRequests += 1;
+            await options.onProviderStarted?.({ provider: provider.source, status: "RUNNING", resultCount: 0, durationMs: Date.now() - startedAt, attempts, httpRequests, startedAt: startedAtIso });
             return fetch(url, { ...init, signal });
           };
           const providerParams = { ...params, targetResults: Math.ceil((params.targetResults ?? 100) / selected.length) };
           const result = await this.runProvider(provider, providerParams, () => { attempts += 1; }, request, options.signal);
           jobsByProvider[index] = result.jobs.map((job) => ({ ...job, source: provider.source }));
-          executions.set(index, { provider: provider.source, status: "COMPLETED", resultCount: result.jobs.length, durationMs: Date.now() - startedAt, attempts, httpRequests, coverage: result.coverage });
+          const execution: ProviderExecution = { provider: provider.source, status: "COMPLETED", resultCount: result.jobs.length, durationMs: Date.now() - startedAt, attempts, httpRequests, startedAt: startedAtIso, coverage: result.coverage };
+          executions.set(index, execution);
         } catch (error) {
           executions.set(index, {
             provider: provider.source,
@@ -104,9 +124,11 @@ export class JobSearchOrchestrator implements JobSearchProvider {
             durationMs: Date.now() - startedAt,
             attempts,
             httpRequests,
+            startedAt: startedAtIso,
             errorCode: errorCode(error),
           });
         }
+        await options.onProviderOutcome?.(executions.get(index)!, jobsByProvider[index]);
       }
     };
     await Promise.all(Array.from({ length: Math.min(selected.length, this.settings.maxConcurrentProviders) }, worker));
@@ -117,7 +139,7 @@ export class JobSearchOrchestrator implements JobSearchProvider {
       return execution;
     });
     if (orderedExecutions.every((execution) => execution.status === "FAILED")) {
-      const nonRetryable = selected.some((provider, index) => provider.retrySafe === false && orderedExecutions[index].httpRequests > 0);
+      const nonRetryable = selected.some((provider, index) => provider.retrySafe === false && (orderedExecutions[index].httpRequests > 0 || orderedExecutions[index].errorCode === "PROVIDER_INTERRUPTED"));
       throw new ProviderSearchError(orderedExecutions, nonRetryable);
     }
     const jobs = jobsByProvider.flat();

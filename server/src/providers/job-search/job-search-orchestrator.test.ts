@@ -13,6 +13,69 @@ function provider(source: string, searchJobs: JobSearchProvider["searchJobs"]): 
 }
 
 describe("multi-provider search orchestration", () => {
+  it("publishes a fast provider before a slower provider finishes", async () => {
+    let releaseSlow: (() => void) | undefined;
+    const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
+    const fast = provider("fast", async () => ({ jobs: [{ externalId: "first", title: "Engineer", companyName: "A", jobUrl: "https://example.com/first" }], hasNextPage: false }));
+    const slow = provider("slow", async () => { await slowGate; return { jobs: [{ externalId: "second", title: "Engineer", companyName: "B", jobUrl: "https://example.com/second" }], hasNextPage: false }; });
+    const published: string[] = [];
+    let firstPublished: (() => void) | undefined;
+    const first = new Promise<void>((resolve) => { firstPublished = resolve; });
+    const running = new JobSearchOrchestrator([fast, slow], { ...settings, requestTimeoutMs: 1000 }).searchJobs(params, {
+      onProviderOutcome: async (execution) => { published.push(execution.provider); firstPublished?.(); },
+    });
+    await first;
+    expect(published).toEqual(["fast"]);
+    releaseSlow?.();
+    await running;
+    expect(published).toEqual(["fast", "slow"]);
+  });
+
+  it("keeps fast results after another provider times out", async () => {
+    const fast = provider("fast", async () => ({ jobs: [{ externalId: "first", title: "Engineer", companyName: "A", jobUrl: "https://example.com/first" }], hasNextPage: false }));
+    const stalled = provider("stalled", async () => new Promise(() => undefined));
+    const outcomes: string[] = [];
+    const result = await new JobSearchOrchestrator([fast, stalled], { ...settings, requestTimeoutMs: 20 }).searchJobs(params, {
+      onProviderOutcome: async (execution) => { outcomes.push(`${execution.provider}:${execution.status}`); },
+    });
+    expect(result.jobs.map((job) => job.externalId)).toEqual(["first"]);
+    expect(outcomes).toContain("fast:COMPLETED");
+    expect(outcomes).toContain("stalled:FAILED");
+    expect(result.executions?.[1].errorCode).toBe("JOB_PROVIDER_TIMEOUT");
+  });
+
+  it("does not repeat a completed or interrupted paid provider on recovery", async () => {
+    const completed = provider("completed", vi.fn().mockRejectedValue(new Error("must not repeat")));
+    const paid: JobSearchProvider = { source: "paid", retrySafe: false, searchJobs: vi.fn().mockRejectedValue(new Error("must not repeat")) };
+    const previous = [
+      { provider: "completed", status: "COMPLETED" as const, resultCount: 1, durationMs: 10, attempts: 1, httpRequests: 1 },
+      { provider: "paid", status: "RUNNING" as const, resultCount: 0, durationMs: 0, attempts: 0, httpRequests: 0, startedAt: new Date().toISOString() },
+    ];
+    const outcomes: string[] = [];
+    const result = await new JobSearchOrchestrator([completed, paid], settings).searchJobs(params, {
+      previousExecutions: previous,
+      onProviderOutcome: async (execution) => { outcomes.push(`${execution.provider}:${execution.errorCode}`); },
+    });
+    expect(completed.searchJobs).not.toHaveBeenCalled();
+    expect(paid.searchJobs).not.toHaveBeenCalled();
+    expect(outcomes).toEqual(["paid:PROVIDER_INTERRUPTED"]);
+    expect(result.executions).toMatchObject([{ status: "COMPLETED" }, { status: "FAILED", errorCode: "PROVIDER_INTERRUPTED" }]);
+  });
+
+  it("carries the shared request budget across a recovered worker attempt", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    const completed = provider("completed", vi.fn().mockRejectedValue(new Error("must not repeat")));
+    const retry = provider("retry", async (_params, options) => { await options?.request?.("https://example.com/retry"); return { jobs: [], hasNextPage: false }; });
+    const previous = [
+      { provider: "completed", status: "COMPLETED" as const, resultCount: 1, durationMs: 10, attempts: 1, httpRequests: 2 },
+      { provider: "retry", status: "FAILED" as const, resultCount: 0, durationMs: 10, attempts: 1, httpRequests: 1 },
+    ];
+    const result = await new JobSearchOrchestrator([completed, retry], settings).searchJobs(params, { previousExecutions: previous });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.executions?.[1]).toMatchObject({ status: "FAILED", errorCode: "PROVIDER_BUDGET_EXCEEDED", httpRequests: 1 });
+  });
+
   it("keeps successful results when another provider fails and records their source", async () => {
     const successful = provider("greenhouse", async () => ({ jobs: [{ externalId: "1", title: "Engineer", companyName: "Acme", jobUrl: "https://example.com/1" }], hasNextPage: false }));
     const failing = provider("adzuna", async () => { throw new Error("upstream unavailable"); });

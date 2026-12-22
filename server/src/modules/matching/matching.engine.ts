@@ -1,6 +1,6 @@
 import { MATCH_WEIGHT_TOTAL, MATCH_WEIGHTS } from "./matching.constants.js";
 import type { MatchDimension, MatchResult, MatchingCandidate, MatchingJob, SkillsMatchDimension } from "./matching.types.js";
-import { canonicalizeSkillList, extractJobSkills, parseExperienceRange, roleTokens } from "./matching.utils.js";
+import { canonicalizeSkillList, extractJobSeniority, extractJobSkills, parseExperienceRange, roleTokens } from "./matching.utils.js";
 
 export function calculateMatch(candidate: MatchingCandidate, job: MatchingJob): MatchResult {
   const breakdown = {
@@ -16,10 +16,17 @@ export function calculateMatch(candidate: MatchingCandidate, job: MatchingJob): 
   const availableWeight = dimensions.filter((dimension) => dimension.available).reduce((total, dimension) => total + dimension.weight, 0);
   const weightedScore = dimensions.reduce((total, dimension) => total + (dimension.available ? (dimension.score ?? 0) * dimension.weight : 0), 0);
   // Unknown dimensions are neutral rather than silently boosting a match based on one known skill.
-  const score = availableWeight === 0 ? 0 : Math.round((weightedScore + 50 * (MATCH_WEIGHT_TOTAL - availableWeight)) / MATCH_WEIGHT_TOTAL);
+  const weightedSuitability = availableWeight === 0 ? 0 : Math.round((weightedScore + 50 * (MATCH_WEIGHT_TOTAL - availableWeight)) / MATCH_WEIGHT_TOTAL);
+  const experienceMismatch = breakdown.experience.available && (breakdown.experience.score ?? 100) <= 25;
+  const strongExperienceRequirement = (structuredExperienceRange(job.rawData) ?? parseExperienceRange(`${job.title} ${job.description}`))?.minimum;
+  const seniority = extractJobSeniority(job.title, job.description);
+  const capForExperience = experienceMismatch && (seniority === "senior" || (strongExperienceRequirement ?? 0) >= 4);
+  const score = capForExperience ? Math.min(weightedSuitability, 60) : weightedSuitability;
   const recognizedSkills = breakdown.skills.matched.length + breakdown.skills.missing.length;
   const confidence = Math.round(availableWeight * 0.7 + Math.min(recognizedSkills, 5) * 6);
-  return { score: clamp(score), confidence: clamp(confidence), breakdown };
+  return { score: clamp(score), technicalScore: breakdown.skills.score, suitabilityNote: capForExperience
+    ? "Overall suitability is limited by a stated seniority or experience mismatch; technical skills are shown separately." : null,
+    confidence: clamp(confidence), breakdown };
 }
 
 function calculateSkills(candidate: MatchingCandidate, job: MatchingJob): SkillsMatchDimension {
@@ -42,9 +49,21 @@ function calculateSkills(candidate: MatchingCandidate, job: MatchingJob): Skills
 }
 
 function calculateExperience(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {
-  if (candidate.yearsOfExperience === null) return unavailable(MATCH_WEIGHTS.experience, "Candidate experience is unavailable.");
   const range = structuredExperienceRange(job.rawData) ?? parseExperienceRange(`${job.title} ${job.description}`);
-  if (!range) return unavailable(MATCH_WEIGHTS.experience, "The job does not provide a recognizable experience requirement.");
+  const seniority = extractJobSeniority(job.title, job.description);
+  const professionalRoles = candidate.experience.filter((item) => item.kind === "professional" && !/\bintern(ship)?\b/i.test(`${item.role} ${item.name}`));
+  if (candidate.yearsOfExperience === null) {
+    if (seniority === "senior" && professionalRoles.length === 0) {
+      return available(MATCH_WEIGHTS.experience, 20, "This is explicitly a senior role, while the profile has no verified professional employment; internships and projects are not counted as professional years.");
+    }
+    return unavailable(MATCH_WEIGHTS.experience, "Candidate professional experience is unavailable.");
+  }
+  if (!range) {
+    if (seniority === "senior" && candidate.yearsOfExperience < 3) {
+      return available(MATCH_WEIGHTS.experience, 25, "The listing explicitly asks for a senior role, while the profile states fewer than three years of experience; no numeric job minimum was assumed.");
+    }
+    return unavailable(MATCH_WEIGHTS.experience, "The job does not provide a recognizable experience requirement.");
+  }
   const years = candidate.yearsOfExperience;
   if (years >= range.minimum && (range.maximum === null || years <= range.maximum)) {
     return available(MATCH_WEIGHTS.experience, 100, `Candidate experience matches the ${range.minimum}${range.maximum === null ? "+" : `-${range.maximum}`} year requirement.`);
@@ -53,15 +72,34 @@ function calculateExperience(candidate: MatchingCandidate, job: MatchingJob): Ma
   return available(MATCH_WEIGHTS.experience, Math.max(0, 100 - distance * 25), `Candidate has ${years} years versus the stated ${range.minimum}${range.maximum === null ? "+" : `-${range.maximum}`} year requirement.`);
 }
 
+function candidateRolePhrases(candidate: MatchingCandidate): string[] {
+  const headline = candidate.headline && !/\b(b\.?tech|m\.?tech|bachelor|master|degree|university|college)\b/i.test(candidate.headline)
+    ? [candidate.headline] : [];
+  const raw = [...(candidate.preferences?.targetRoles ?? []), ...candidate.experience.map((item) => item.role), ...headline];
+  return [...new Set(raw.flatMap((phrase) => {
+    const trimmed = phrase.trim();
+    if (!trimmed) return [];
+    const parts = trimmed.split(/\s*(?:&|\/|\||,|\band\b)\s*/i).map((part) => part.trim()).filter(Boolean);
+    return parts.length > 1 ? [trimmed, ...parts] : [trimmed];
+  }))];
+}
+
 function calculateRole(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {
-  const candidateRoleText = [...(candidate.preferences?.targetRoles ?? []), ...candidate.experience.map((item) => item.role), ...(/\b(b\.?tech|m\.?tech|bachelor|master|degree|university|college)\b/i.test(candidate.headline ?? "") ? [] : [candidate.headline ?? ""])].join(" ").trim();
-  if (!candidateRoleText || !job.title.trim()) return unavailable(MATCH_WEIGHTS.role, "Candidate target role or job title is unavailable.");
-  const candidateTokens = roleTokens(candidateRoleText);
+  const phrases = candidateRolePhrases(candidate);
+  if (!phrases.length || !job.title.trim()) return unavailable(MATCH_WEIGHTS.role, "Candidate target role or job title is unavailable.");
   const jobTokens = roleTokens(job.title);
-  const overlap = [...jobTokens].filter((token) => candidateTokens.has(token)).length;
-  if (overlap === 0) return available(MATCH_WEIGHTS.role, 0, "Job title has no meaningful role-token overlap with the candidate profile.");
-  const score = Math.min(100, Math.round((overlap / Math.max(candidateTokens.size, jobTokens.size)) * 100) + (overlap > 1 ? 25 : 25));
-  return available(MATCH_WEIGHTS.role, score, "Job title shares meaningful role terms with the candidate profile.");
+  if (jobTokens.size === 0) return unavailable(MATCH_WEIGHTS.role, "Candidate target role or job title is unavailable.");
+  let bestScore = 0;
+  for (const phrase of phrases) {
+    const candidateTokens = roleTokens(phrase);
+    if (!candidateTokens.size) continue;
+    const overlap = [...jobTokens].filter((token) => candidateTokens.has(token)).length;
+    if (overlap === 0) continue;
+    const score = Math.min(100, Math.round((overlap / Math.max(candidateTokens.size, jobTokens.size)) * 100) + 25);
+    if (score > bestScore) bestScore = score;
+  }
+  if (bestScore === 0) return available(MATCH_WEIGHTS.role, 0, "Job title has no meaningful role-token overlap with the candidate profile.");
+  return available(MATCH_WEIGHTS.role, bestScore, "Job title shares meaningful role terms with the candidate profile.");
 }
 
 function calculateLocation(candidate: MatchingCandidate, job: MatchingJob): MatchDimension {

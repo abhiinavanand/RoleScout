@@ -12,6 +12,7 @@ enum ProcessingStatus {
   PROCESSING
   COMPLETED
   FAILED
+  CANCELLED
 }
 
 enum ApplicationStatus {
@@ -49,6 +50,12 @@ model User {
   googleIdentity GoogleIdentity?
   gmailConnection GmailConnection?
   emailDrafts EmailApplicationDraft[]
+  discoverySchedule DiscoverySchedule?
+  jobViews JobView[]
+  notificationPreference NotificationPreference?
+  notifications Notification[]
+  discoveryRuns DiscoveryRun[]
+  notificationJobDiscoveries NotificationJobDiscovery[]
 
   @@index([email])
 }
@@ -164,6 +171,7 @@ model Job {
   applications Application[]
   savedJobs    SavedJob[]
   searchResults JobSearchResult[]
+  views JobView[]
   provenance JobProvenance[]
   verifiedApplicationEmail VerifiedApplicationEmail?
   emailDrafts EmailApplicationDraft[]
@@ -300,4 +308,83 @@ model JobSearchResult {
   @@id([searchId, jobId])
   @@unique([searchId, position])
   @@index([jobId])
+}
+
+model DiscoverySchedule {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled Boolean @default(false)
+  paused Boolean @default(false)
+  cadence String @default("weekly")
+  preferences Json
+  nextRunAt DateTime?
+  lastRunAt DateTime?
+  lastStatus String?
+  lastSearchIds String[] @default([])
+  attemptId String?
+  leaseExpiresAt DateTime?
+  revision Int @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@index([enabled, paused, nextRunAt])
+}
+
+model JobView {
+  userId String
+  jobId String
+  viewedAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@id([userId, jobId])
+}
+
+model NotificationPreference {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  newJobs Boolean @default(true)
+  minScore Int @default(75)
+  searchUpdates Boolean @default(true)
+  applicationReminders Boolean @default(true)
+  resumeUpdates Boolean @default(true)
+  digestFrequency String @default("off")
+  revision Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Notification {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventKey String
+  category String
+  title String
+  body String
+  destination String
+  createdAt DateTime @default(now())
+  readAt DateTime?
+  dismissedAt DateTime?
+
+  @@unique([userId, eventKey])
+  @@index([userId, dismissedAt, createdAt])
+}
+
+model DiscoveryRun {
+  id String @id
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startedAt DateTime @default(now())
+  searchIds String[] @default([])
+  state String @default("starting")
+  @@index([userId, startedAt])
+}
+
+model NotificationJobDiscovery {
+  userId String
+  jobId String
+  searchId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, jobId])
+  @@index([userId, searchId])
 }

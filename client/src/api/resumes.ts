@@ -39,7 +39,7 @@ export type CandidateProfile = {
   };
 };
 
-export const listResumes = () => apiRequest<{ resumes: Resume[] }>("/resumes");
+export const listResumes = () => apiRequest<{ resumes: Resume[]; activeResumeId: string | null }>("/resumes");
 export const uploadResume = (file: File) => {
   const formData = new FormData();
   formData.append("resume", file);
@@ -74,5 +74,5 @@ export const deleteResume = (id: string) => apiRequest<{ deleted: boolean }>(`/r
 export const getProfile = () => apiRequest<{ profile: CandidateProfile | null }>("/profile");
 export const updateProfile = (profile: CandidateProfile) => apiRequest<{ profile: CandidateProfile }>("/profile", { method: "PUT", body: JSON.stringify(profile) });
 export const reparseProfile = (force = false) => apiRequest<{ profile: CandidateProfile }>("/profile/reparse", { method: "POST", body: JSON.stringify({ force }) });
-export const getProfileSearchPlan = () => apiRequest<{ plan: { query: string; location: string; remote?: boolean; employmentType?: string; experienceLevel?: string } | null; plannedLocations: number; providerAvailable: boolean }>("/profile/search-plan");
+export const getProfileSearchPlan = () => apiRequest<{ plan: { query: string; location: string; remote?: boolean; employmentType?: string; experienceLevel?: string } | null; plans: Array<{ query: string; location: string; remote?: boolean }>; suggestedRoles?: string[]; plannedLocations: number; providerAvailable: boolean }>("/profile/search-plan");
 export const discoverFromProfile = () => apiRequest<{ searchId: string; processingStatus: string }>("/profile/discover", { method: "POST" });

@@ -20,6 +20,7 @@ import { analyticsRoutes } from "./modules/analytics/analytics.routes.js";
 import { recommendationRoutes } from "./routes/recommendation-routes.js";
 import { apiRateLimit } from "./middleware/rate-limit.js";
 import { getMetrics } from "./controllers/metrics-controller.js";
+import { notificationRoutes } from "./routes/notification-routes.js";
 import { incrementMetric, observeDuration } from "./observability/metrics.js";
 
 export const app = express();
@@ -52,6 +53,7 @@ app.use("/api/v1/profile", profileRoutes);
 app.use("/api/v1/jobs", jobRoutes);
 app.use("/api/v1/locations", locationRoutes);
 app.use("/api/v1/settings", settingsRoutes);
+app.use("/api/v1/notifications", notificationRoutes);
 app.use("/api/v1/recommendations", recommendationRoutes);
 app.use("/api/v1/searches", searchRoutes);
 app.use("/api/v1/applications", applicationRoutes);

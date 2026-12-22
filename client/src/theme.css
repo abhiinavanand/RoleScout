@@ -1,0 +1,68 @@
+/* FMHY-inspired RoleScout tokens. The three modes share spacing and component rules. */
+:root,
+:root[data-theme="dark"] {
+  --bg: #1a1a1c;
+  --nav: #171719;
+  --surface: #222225;
+  --hover: #2b2b30;
+  --border: #37373d;
+  --text: #f0f0f2;
+  --muted: #b0b0ba;
+  --placeholder: #92929e;
+  --accent: #a5adff;
+  --accent-hover: #b8beff;
+  --accent-on: #181923;
+  --accent-tint: #a5adff17;
+  --success: #74d7a6;
+  --warning: #e7bb6d;
+  --error: #f08e94;
+  --radius: 6px;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #fafafa;
+  --nav: #fff;
+  --surface: #fff;
+  --hover: #f1f1f4;
+  --border: #dedee4;
+  --text: #202026;
+  --muted: #5e5e69;
+  --placeholder: #757580;
+  --accent: #5356a9;
+  --accent-hover: #444792;
+  --accent-on: #fff;
+  --accent-tint: #5356a912;
+  --success: #157b51;
+  --warning: #906011;
+  --error: #b8354a;
+  color-scheme: light;
+}
+
+:root[data-theme="amoled"] {
+  --bg: #000;
+  --nav: #09090a;
+  --surface: #111113;
+  --hover: #1b1b1e;
+  --border: #2a2a2e;
+  --text: #f1f1f3;
+  --muted: #aaaab4;
+  --placeholder: #8e8e98;
+  --accent: #a5adff;
+  --accent-hover: #b8beff;
+  --accent-on: #181923;
+  --accent-tint: #a5adff1c;
+  --success: #74d7a6;
+  --warning: #e7bb6d;
+  --error: #f08e94;
+  color-scheme: dark;
+}
+
+:root[data-accent="blue"] { --accent: #89b9ee; --accent-hover: #a8cbf3; --accent-tint: #89b9ee1c; }
+:root[data-accent="teal"] { --accent: #80c9c3; --accent-hover: #9dd7d1; --accent-tint: #80c9c31c; }
+:root[data-accent="rose"] { --accent: #eda7c8; --accent-hover: #f2bdd6; --accent-tint: #eda7c81c; }
+:root[data-accent="amber"] { --accent: #e6bc79; --accent-hover: #edca93; --accent-tint: #e6bc791c; }
+:root[data-theme="light"][data-accent="blue"] { --accent: #2863a1; --accent-hover: #1e538d; --accent-tint: #2863a112; }
+:root[data-theme="light"][data-accent="teal"] { --accent: #116c68; --accent-hover: #0e5b57; --accent-tint: #116c6812; }
+:root[data-theme="light"][data-accent="rose"] { --accent: #a33f70; --accent-hover: #8b305e; --accent-tint: #a33f7012; }
+:root[data-theme="light"][data-accent="amber"] { --accent: #865814; --accent-hover: #71490d; --accent-tint: #86581412; }

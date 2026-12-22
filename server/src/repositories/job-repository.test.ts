@@ -3,6 +3,19 @@ import type { PrismaClient } from "@prisma/client";
 import { JobRepository } from "./job-repository.js";
 
 describe("search result ownership and deletion", () => {
+  it("scopes recommendation batches to a user's discovered, saved and tracked jobs", async () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    const repository = new JobRepository({ job: { findMany } } as unknown as PrismaClient);
+    await repository.listForRecommendationsBatch("user-1", 100, "last-job");
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { OR: [
+        { searchResults: { some: { search: { userId: "user-1" } } } },
+        { savedJobs: { some: { userId: "user-1" } } },
+        { applications: { some: { userId: "user-1" } } },
+      ] },
+      cursor: { id: "last-job" }, skip: 1, take: 100,
+    }));
+  });
   it("claims only pending, failed, or expired processing searches", async () => {
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const repository = new JobRepository({ jobSearch: { updateMany } } as unknown as PrismaClient);
@@ -29,7 +42,8 @@ describe("search result ownership and deletion", () => {
 
   it("cannot mark a completed or newly claimed search failed from a stale attempt", async () => {
     const updateMany = vi.fn().mockResolvedValue({ count: 0 });
-    const repository = new JobRepository({ jobSearch: { updateMany } } as unknown as PrismaClient);
+    const transaction = { jobSearch: { findUnique: vi.fn().mockResolvedValue({ providerExecutions: [] }), updateMany } };
+    const repository = new JobRepository({ $transaction: async (operation: (client: typeof transaction) => Promise<unknown>) => operation(transaction) } as unknown as PrismaClient);
     expect(await repository.markSearchFailedIfClaimed("search-1", "stale-attempt", "JOB_DISCOVERY_FAILED")).toBe(false);
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "search-1", processingStatus: "PROCESSING", processingAttemptId: "stale-attempt" } }));
   });
@@ -91,5 +105,23 @@ describe("resume location search identities", () => {
     expect(first.id).toBe(second.id);
     expect(other.id).not.toBe(first.id);
     expect(upsert.mock.calls[0][0].update).toEqual({});
+  });
+
+  it("reuses a profile plan within six hours but separates roles and locations", async () => {
+    const findFirst = vi.fn().mockResolvedValue(null);
+    const create = vi.fn().mockImplementation(async ({ data }: { data: { id: string } }) => data);
+    const repository = new JobRepository({ jobSearch: { findFirst, create } } as unknown as PrismaClient);
+    const when = new Date("2026-12-07T10:00:00Z");
+    const first = await repository.createProfileSearch("user-1", "Backend Developer", "Raipur, India", { targetResults: 50 }, when);
+    const same = await repository.createProfileSearch("user-1", "Backend Developer", "Raipur, India", { targetResults: 50 }, when);
+    const otherRole = await repository.createProfileSearch("user-1", "DevOps Engineer", "Raipur, India", { targetResults: 50 }, when);
+    const otherLocation = await repository.createProfileSearch("user-1", "Backend Developer", "Bengaluru, India", { targetResults: 50 }, when);
+    expect(same.id).toBe(first.id);
+    expect(otherRole.id).not.toBe(first.id);
+    expect(otherLocation.id).not.toBe(first.id);
+
+    findFirst.mockResolvedValueOnce({ id: "auto-existing", processingStatus: "COMPLETED" });
+    const reused = await repository.createProfileSearch("user-1", "DevOps Engineer", "Raipur, India", { targetResults: 50 }, when);
+    expect(reused.id).toBe("auto-existing");
   });
 });

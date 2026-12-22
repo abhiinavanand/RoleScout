@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { recoverPendingResumeSearches } from "./resume-discovery-recovery.js";
+import { recoverPendingSearches } from "./resume-discovery-recovery.js";
 
-describe("recoverPendingResumeSearches", () => {
-  it("retries pending search queueing without creating another search", async () => {
-    const searches = { listPendingResumeSearches: vi.fn().mockResolvedValue([{ id: "search_1" }]) };
+describe("recoverPendingSearches", () => {
+  it("retries manual and automatic search queueing without creating another search", async () => {
+    const searches = { listPendingSearches: vi.fn().mockResolvedValue([{ id: "manual_1" }, { id: "auto_1" }]) };
     const enqueue = vi.fn().mockRejectedValueOnce(new Error("Redis unavailable")).mockResolvedValueOnce({});
-    expect(await recoverPendingResumeSearches(searches, enqueue)).toBe(0);
-    expect(await recoverPendingResumeSearches(searches, enqueue)).toBe(1);
-    expect(enqueue).toHaveBeenCalledTimes(2);
-    expect(enqueue).toHaveBeenNthCalledWith(2, { searchId: "search_1" });
+    expect(await recoverPendingSearches(searches, enqueue)).toBe(1);
+    expect(await recoverPendingSearches(searches, enqueue)).toBe(2);
+    expect(enqueue).toHaveBeenCalledTimes(4);
+    expect(enqueue).toHaveBeenNthCalledWith(3, { searchId: "manual_1" });
   });
 });

@@ -5,7 +5,7 @@ import { calculateMatch } from "../matching/matching.engine.js";
 import type { MatchResult } from "../matching/matching.types.js";
 import { canonicalJobUrl } from "../../services/job-normalizer.js";
 
-const MAX_JOBS_EVALUATED = 500;
+const RECOMMENDATION_BATCH_SIZE = 100;
 
 export type RecommendationState = {
   saved: boolean;
@@ -28,7 +28,7 @@ export type RecommendationPage = {
 };
 
 type ProfileStore = { getProfile(userId: string): Promise<CandidateProfile | null> };
-type JobStore = { listForRecommendations(limit: number): Promise<Job[]> };
+type JobStore = { listForRecommendationsBatch(userId: string, limit: number, cursor?: string): Promise<Job[]> };
 type SavedJobStore = { listJobIdsForUser(userId: string, jobIds: string[]): Promise<string[]> };
 type ApplicationStore = { listStatusesForUser(userId: string, jobIds: string[]): Promise<Array<{ jobId: string; status: ApplicationStatus }>> };
 
@@ -46,44 +46,47 @@ export class RecommendationService {
     const candidate = candidateProfileSchema.parse(profile);
     if (!hasSufficientProfile(candidate)) throw new AppError(422, "PROFILE_INCOMPLETE", "Complete your profile to get personalized recommendations.");
 
-    const jobs = await this.jobs.listForRecommendations(MAX_JOBS_EVALUATED);
-    if (jobs.length === 0) {
-      return { recommendations: [], page, pageSize, total: 0, totalPages: 0, evaluatedJobs: 0 };
-    }
-
+    const seenVacancies = new Set<string>();
+    const requestedCount = page * pageSize;
+    const ranked: Array<{ job: Job; match: MatchResult }> = [];
+    let cursor: string | undefined;
+    let evaluatedJobs = 0;
+    let total = 0;
+    let batch: Job[];
+    do {
+      batch = await this.jobs.listForRecommendationsBatch(userId, RECOMMENDATION_BATCH_SIZE, cursor);
+      evaluatedJobs += batch.length;
+      for (const job of batch) {
+        if (!job.title.trim() || !job.description.trim()
+          || candidate.preferences.excludedCompanies.some((company) => company.toLowerCase() === job.companyName.toLowerCase())
+          || candidate.preferences.excludedKeywords.some((keyword) => `${job.title} ${job.description}`.toLowerCase().includes(keyword.toLowerCase()))) continue;
+        const vacancy = `${canonicalJobUrl(job.jobUrl)}|${job.companyName.trim().toLowerCase()}|${job.title.trim().toLowerCase()}`;
+        if (seenVacancies.has(vacancy)) continue;
+        seenVacancies.add(vacancy);
+        total += 1;
+        ranked.push({ job, match: calculateMatch(candidate, job) });
+      }
+      ranked.sort((left, right) => right.match.score - left.match.score
+        || (right.job.postedAt?.getTime() ?? 0) - (left.job.postedAt?.getTime() ?? 0)
+        || left.job.id.localeCompare(right.job.id));
+      ranked.length = Math.min(ranked.length, requestedCount);
+      cursor = batch.at(-1)?.id;
+    } while (batch.length === RECOMMENDATION_BATCH_SIZE);
+    const start = (page - 1) * pageSize;
+    const selected = ranked.slice(start);
     const [savedJobIds, applicationStates] = await Promise.all([
-      this.savedJobs.listJobIdsForUser(userId, jobs.map((job) => job.id)),
-      this.applications.listStatusesForUser(userId, jobs.map((job) => job.id)),
+      this.savedJobs.listJobIdsForUser(userId, selected.map((item) => item.job.id)),
+      this.applications.listStatusesForUser(userId, selected.map((item) => item.job.id)),
     ]);
     const savedJobSet = new Set(savedJobIds);
     const applicationByJobId = new Map(applicationStates.map((application) => [application.jobId, application.status]));
-    const seenVacancies = new Set<string>();
-    const ranked = jobs
-      .filter((job) => job.title.trim().length > 0 && job.description.trim().length > 0
-        && !candidate.preferences.excludedCompanies.some((company) => company.toLowerCase() === job.companyName.toLowerCase())
-        && !candidate.preferences.excludedKeywords.some((keyword) => `${job.title} ${job.description}`.toLowerCase().includes(keyword.toLowerCase())))
-      .filter((job) => {
-        const vacancy = `${canonicalJobUrl(job.jobUrl)}|${job.companyName.trim().toLowerCase()}|${job.title.trim().toLowerCase()}`;
-        if (seenVacancies.has(vacancy)) return false;
-        seenVacancies.add(vacancy);
-        return true;
-      })
-      .map((job) => ({
-        job,
-        match: calculateMatch(candidate, job),
-        state: { saved: savedJobSet.has(job.id), applicationStatus: applicationByJobId.get(job.id) ?? null },
-      }))
-      .sort((left, right) => right.match.score - left.match.score
-        || (right.job.postedAt?.getTime() ?? 0) - (left.job.postedAt?.getTime() ?? 0)
-        || left.job.id.localeCompare(right.job.id));
-    const start = (page - 1) * pageSize;
     return {
-      recommendations: ranked.slice(start, start + pageSize),
+      recommendations: selected.map((item) => ({ ...item, state: { saved: savedJobSet.has(item.job.id), applicationStatus: applicationByJobId.get(item.job.id) ?? null } })),
       page,
       pageSize,
-      total: ranked.length,
-      totalPages: Math.ceil(ranked.length / pageSize),
-      evaluatedJobs: jobs.length,
+      total,
+      totalPages: Math.ceil(total / pageSize),
+      evaluatedJobs,
     };
   }
 }

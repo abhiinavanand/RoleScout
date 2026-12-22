@@ -31,8 +31,8 @@ export const uploadResume: RequestHandler = async (request, response, next) => {
 export const listResumes: RequestHandler = async (request, response, next) => {
   try {
     if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
-    const resumes = await repository.listForUser(request.user.id);
-    response.json({ success: true, data: { resumes: resumes.map(publicResume) } });
+    const [resumes, activeResumeId] = await Promise.all([repository.listForUser(request.user.id), repository.getActiveResumeId(request.user.id)]);
+    response.json({ success: true, data: { resumes: resumes.map(publicResume), activeResumeId } });
   } catch (error) {
     next(error);
   }

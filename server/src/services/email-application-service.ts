@@ -23,10 +23,10 @@ export function verifiedApplicationFacts(profile: CandidateProfileData): Verifie
     facts.push({ id: `project:${index}`, text: `I built ${item.name}${technologyText}.` });
   });
   profile.education.forEach((item, index) => {
-    if (!item.degree || !item.institution) return;
+    if (!item.degree || !item.institution || !item.evidence) return;
     facts.push({ id: `education:${index}`, text: `My education includes ${item.degree} at ${item.institution}.` });
   });
-  if (profile.skills.length) facts.push({ id: "skills", text: `My resume lists ${profile.skills.slice(0, 5).join(", ")} among my skills.` });
+  if (profile.skills.length) facts.push({ id: "skills", text: `My reviewed profile lists ${profile.skills.slice(0, 5).join(", ")} among my skills.` });
   return facts;
 }
 
@@ -46,11 +46,12 @@ export class EmailApplicationService {
   }
 
   async generate(userId: string, jobId: string, resumeId: string | null) {
-    const [job, recipient, analysis, resume] = await Promise.all([
+    const [job, recipient, analysis, resume, storedProfile] = await Promise.all([
       prisma.job.findUnique({ where: { id: jobId } }),
       this.repository.getVerifiedRecipient(jobId),
       prisma.resumeAnalysis.findFirst({ where: { userId, ...(resumeId ? { resumeId } : {}) }, orderBy: { updatedAt: "desc" } }),
       resumeId ? prisma.resume.findFirst({ where: { id: resumeId, userId, processingStatus: "COMPLETED" } }) : Promise.resolve(null),
+      prisma.candidateProfile.findUnique({ where: { userId } }),
     ]);
     if (!job) throw new AppError(404, "JOB_NOT_FOUND", "Job not found.");
     if (!recipient) throw new AppError(422, "EMAIL_APPLICATION_UNSUPPORTED", "No verified employer email is available. Use the external application link.");
@@ -58,9 +59,11 @@ export class EmailApplicationService {
     if (tracked && tracked.status !== "SAVED") throw new AppError(409, "APPLICATION_ALREADY_SUBMITTED", "This application is already marked as submitted.");
     if (resumeId && !resume) throw new AppError(404, "RESUME_NOT_FOUND", "Selected resume was not found.");
     if (!analysis) throw new AppError(422, "RESUME_ANALYSIS_REQUIRED", "Analyze a resume before preparing an email application.");
+    if (!storedProfile) throw new AppError(422, "PROFILE_INCOMPLETE", "Review your profile before preparing an email application.");
     const existing = await this.repository.findDraft(userId, jobId);
     if (existing && existing.status !== "DRAFT") throw new AppError(409, "EMAIL_ALREADY_IN_PROGRESS", "This email application cannot be regenerated.");
-    const profile = candidateProfileSchema.parse(analysis.extractedProfile);
+    // The analysis identifies the selected resume; reviewed profile edits are the current facts.
+    const profile = candidateProfileSchema.parse(storedProfile);
     const facts = verifiedApplicationFacts(profile);
     if (!facts.length) throw new AppError(422, "VERIFIED_FACTS_REQUIRED", "No verified resume facts are available for this draft.");
     const plan = await this.ai.planApplication(job.title, job.companyName, job.description, facts);

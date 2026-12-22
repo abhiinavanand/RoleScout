@@ -45,6 +45,127 @@ describe.runIf(Boolean(testDatabaseUrl))("isolated PostgreSQL search processing"
     return repository.createSearch(userId, "Engineer", undefined, { page: 1, limit: 20 });
   }
 
+  it("includes manual searches in pending queue recovery", async () => {
+    if (!repository) throw new Error("TEST_DATABASE_URL is required.");
+    const manualSearch = await createSearch();
+    const pending = await repository.listPendingSearches();
+    expect(pending.map((search) => search.id)).toContain(manualSearch.id);
+  });
+
+  it("cancels a queued search without provider execution or recovery", async () => {
+    if (!repository) throw new Error("TEST_DATABASE_URL is required.");
+    const search = await createSearch();
+    expect(await repository.cancelSearch(search.id, "another-user")).toBe("missing");
+    expect(await repository.cancelSearch(search.id, userId)).toBe("cancelled");
+    expect(await repository.cancelSearch(search.id, userId)).toBe("unchanged");
+    expect((await repository.listPendingSearches()).some((item) => item.id === search.id)).toBe(false);
+    const provider = { source: "phase21-postgres-test", searchJobs: vi.fn() };
+    const result = await new JobSearchService(repository, provider).process(search.id);
+    expect(result.jobs).toEqual([]);
+    expect(provider.searchJobs).not.toHaveBeenCalled();
+    expect(await repository.claimSearch(search.id, "late-attempt")).toBe(false);
+  });
+
+  it("preserves published results and rejects late writes after running cancellation", async () => {
+    if (!repository || !database) throw new Error("TEST_DATABASE_URL is required.");
+    const search = await createSearch();
+    expect(await repository.claimSearch(search.id, "active-attempt")).toBe(true);
+    const published = sampleJob(`${testRunId}-partial`);
+    const execution = { provider: "phase21-postgres-test", status: "COMPLETED" as const, resultCount: 1, durationMs: 1, attempts: 1, httpRequests: 1 };
+    expect(await repository.publishProviderOutcome(search.id, "active-attempt", execution, [published])).toBe(1);
+    const before = await database.jobSearchResult.findMany({ where: { searchId: search.id }, orderBy: { position: "asc" } });
+    expect(await repository.cancelSearch(search.id, userId)).toBe("cancelled");
+    expect(await repository.publishProviderOutcome(search.id, "active-attempt", execution, [sampleJob(`${testRunId}-late-cancelled`)])).toBeNull();
+    expect(await repository.finishProgressiveSearch(search.id, "active-attempt", [execution])).toBe(false);
+    expect(await repository.markSearchFailedIfClaimed(search.id, "active-attempt", "LATE_FAILURE")).toBe(false);
+    expect(await repository.releaseSearchClaim(search.id, "active-attempt")).toBe(false);
+    expect(await repository.claimSearch(search.id, "new-attempt")).toBe(false);
+    expect(await database.jobSearchResult.findMany({ where: { searchId: search.id }, orderBy: { position: "asc" } })).toEqual(before);
+    expect((await repository.findSearchResults(search.id, 1, 20)).jobs.map((job) => job.externalId)).toEqual([published.externalId]);
+    expect(await database.job.count({ where: { externalId: `${testRunId}-late-cancelled` } })).toBe(0);
+  });
+
+  it("aborts an active provider after cancellation and does not retry it", async () => {
+    if (!repository) throw new Error("TEST_DATABASE_URL is required.");
+    const search = await createSearch();
+    const provider = { source: "phase21-postgres-test", searchJobs: vi.fn().mockImplementation((_params, context) =>
+      new Promise((_, reject) => context.signal?.addEventListener("abort", () => reject(new Error("provider aborted")), { once: true }))) };
+    const running = new JobSearchService(repository, provider, 20).process(search.id);
+    await vi.waitFor(() => expect(provider.searchJobs).toHaveBeenCalledOnce());
+    expect(await repository.cancelSearch(search.id, userId)).toBe("cancelled");
+    expect((await running).jobs).toEqual([]);
+    expect((await repository.findSearchById(search.id))?.processingStatus).toBe("CANCELLED");
+    await new JobSearchService(repository, provider).process(search.id);
+    expect(provider.searchJobs).toHaveBeenCalledOnce();
+  });
+
+  it("cancels only the current user's pending searches", async () => {
+    if (!repository || !database) throw new Error("TEST_DATABASE_URL is required.");
+    const first = await createSearch();
+    const second = await createSearch();
+    const other = await database.user.create({ data: { email: `cancel-other-${testRunId}@example.com`, name: "Other", passwordHash: "test-only" } });
+    try {
+      const theirs = await repository.createSearch(other.id, "Engineer", undefined, { page: 1, limit: 20 });
+      expect(await repository.cancelPendingSearches(userId)).toBeGreaterThanOrEqual(2);
+      expect((await repository.findSearchById(first.id))?.processingStatus).toBe("CANCELLED");
+      expect((await repository.findSearchById(second.id))?.processingStatus).toBe("CANCELLED");
+      expect((await repository.findSearchById(theirs.id))?.processingStatus).toBe("PENDING");
+    } finally {
+      await database.user.delete({ where: { id: other.id } });
+    }
+  });
+
+  it("creates one fresh idempotent profile search after cancelling the old one", async () => {
+    if (!repository) throw new Error("TEST_DATABASE_URL is required.");
+    const now = new Date();
+    const query = `Profile ${testRunId}`;
+    const first = await repository.createProfileSearch(userId, query, "Raipur, India", { targetResults: 50 }, now);
+    expect(await repository.cancelSearch(first.id, userId)).toBe("cancelled");
+    const [second, concurrent] = await Promise.all([
+      repository.createProfileSearch(userId, query, "Raipur, India", { targetResults: 50 }, now),
+      repository.createProfileSearch(userId, query, "Raipur, India", { targetResults: 50 }, now),
+    ]);
+    expect(second.id).not.toBe(first.id);
+    expect(concurrent.id).toBe(second.id);
+    expect(second.processingStatus).toBe("PENDING");
+  });
+
+  it("reuses a manual search for the same account and request key", async () => {
+    if (!repository) throw new Error("TEST_DATABASE_URL is required.");
+    const key = randomUUID();
+    const filters = { page: 1, limit: 20 };
+    const [first, repeated] = await Promise.all([
+      repository.createSearch(userId, "Backend Developer", "Raipur, India", filters, key),
+      repository.createSearch(userId, "Backend Developer", "Raipur, India", filters, key),
+    ]);
+    expect(repeated.id).toBe(first.id);
+    const fresh = await repository.createSearch(userId, "Backend Developer", "Raipur, India", filters, randomUUID());
+    expect(fresh.id).not.toBe(first.id);
+  });
+
+  it("pages only owned recommendation inventory and retains a saved job after search deletion", async () => {
+    if (!repository || !database) throw new Error("TEST_DATABASE_URL is required.");
+    const owned = await createSearch();
+    expect(await repository.claimSearch(owned.id, "recommendations-owner")).toBe(true);
+    const ownedJobs = await repository.completeSearch(owned.id, "recommendations-owner", [sampleJob(`${testRunId}-owned-a`), sampleJob(`${testRunId}-owned-b`)]);
+    if (!ownedJobs) throw new Error("Expected owned jobs.");
+    const otherUser = await database.user.create({ data: { email: `recommendations-other-${testRunId}@example.test`, name: "Other", passwordHash: "test-only" } });
+    try {
+      const otherSearch = await repository.createSearch(otherUser.id, "Engineer", undefined, { page: 1, limit: 20 });
+      expect(await repository.claimSearch(otherSearch.id, "other-owner")).toBe(true);
+      const otherJobs = await repository.completeSearch(otherSearch.id, "other-owner", [sampleJob(`${testRunId}-other-only`)]);
+      const first = await repository.listForRecommendationsBatch(userId, 1);
+      const second = await repository.listForRecommendationsBatch(userId, 1, first[0]?.id);
+      expect(new Set([...first, ...second].map((job) => job.id))).toEqual(new Set(ownedJobs.map((job) => job.id)));
+      expect([...first, ...second].some((job) => job.id === otherJobs?.[0]?.id)).toBe(false);
+      await database.savedJob.create({ data: { userId, jobId: ownedJobs[0].id } });
+      await repository.deleteSearch(owned.id, userId);
+      expect((await repository.listForRecommendationsBatch(userId, 10)).map((job) => job.id)).toContain(ownedJobs[0].id);
+    } finally {
+      await database.user.delete({ where: { id: otherUser.id } });
+    }
+  });
+
   it("allows only one concurrent claim and keeps completed membership and order on retry", async () => {
     if (!repository || !database) throw new Error("TEST_DATABASE_URL is required.");
     const search = await createSearch();
@@ -90,6 +211,51 @@ describe.runIf(Boolean(testDatabaseUrl))("isolated PostgreSQL search processing"
     expect(await repository.completeSearch(search.id, "provider-owner", [], [])).toBeNull();
     expect((await repository.findSearchById(search.id))?.providerExecutions).toEqual(executions);
     await database.job.deleteMany({ where: { externalId: second.externalId } });
+  });
+
+  it("publishes provider results incrementally without changing prior positions or accepting stale attempts", async () => {
+    if (!repository || !database) throw new Error("TEST_DATABASE_URL is required.");
+    const search = await createSearch();
+    const attempt = "progressive-owner";
+    expect(await repository.claimSearch(search.id, attempt)).toBe(true);
+    const first = sampleJob(`${testRunId}-progressive-first`);
+    const second = { ...sampleJob(`${testRunId}-progressive-second`), source: "phase3-second-provider" };
+    const fast = { provider: first.source, status: "COMPLETED" as const, resultCount: 1, durationMs: 10, attempts: 1, httpRequests: 1 };
+    const slow = { provider: "phase3-second-provider", status: "COMPLETED" as const, resultCount: 2, durationMs: 100, attempts: 1, httpRequests: 2 };
+
+    expect(await repository.publishProviderOutcome(search.id, attempt, fast, [first])).toBe(1);
+    expect((await repository.findSearchResults(search.id, 1, 20)).jobs.map((job) => job.externalId)).toEqual([first.externalId]);
+    const before = await database.jobSearchResult.findMany({ where: { searchId: search.id }, orderBy: { position: "asc" } });
+    const duplicate = { ...first, source: slow.provider, externalId: `${testRunId}-duplicate` };
+    expect(await repository.publishProviderOutcome(search.id, attempt, slow, [duplicate, second])).toBe(1);
+    const after = await database.jobSearchResult.findMany({ where: { searchId: search.id }, orderBy: { position: "asc" } });
+    expect(after.map((item) => item.position)).toEqual([0, 1]);
+    expect(after[0]).toEqual(before[0]);
+    expect((await repository.findSearchResults(search.id, 1, 20, slow.provider)).jobs.map((job) => job.externalId)).toEqual([first.externalId, second.externalId]);
+    expect(await repository.publishProviderOutcome(search.id, "stale-owner", slow, [sampleJob(`${testRunId}-stale`)])).toBeNull();
+    expect(await repository.finishProgressiveSearch(search.id, "stale-owner", [])).toBe(false);
+    expect(await repository.finishProgressiveSearch(search.id, attempt, [fast, slow])).toBe(true);
+    expect(await repository.publishProviderOutcome(search.id, attempt, fast, [])).toBeNull();
+    expect(await repository.markSearchFailedIfClaimed(search.id, attempt, "LATE_FAILURE")).toBe(false);
+    expect(await database.jobSearchResult.findMany({ where: { searchId: search.id }, orderBy: { position: "asc" } })).toEqual(after);
+  });
+
+  it("keeps partial results and marks interrupted provider attempts for safe recovery", async () => {
+    if (!repository) throw new Error("TEST_DATABASE_URL is required.");
+    const search = await createSearch();
+    expect(await repository.claimSearch(search.id, "first-owner")).toBe(true);
+    const first = sampleJob(`${testRunId}-recovery-first`);
+    const completed = { provider: first.source, status: "COMPLETED" as const, resultCount: 1, durationMs: 5, attempts: 1, httpRequests: 1 };
+    expect(await repository.publishProviderOutcome(search.id, "first-owner", completed, [first])).toBe(1);
+    expect(await repository.recordProviderStarted(search.id, "first-owner", { provider: "apify-linkedin", status: "RUNNING", resultCount: 0, durationMs: 0, attempts: 0, httpRequests: 0, startedAt: new Date().toISOString() })).toBe(true);
+    expect(await repository.releaseSearchClaim(search.id, "first-owner")).toBe(true);
+    const released = await repository.findSearchById(search.id);
+    expect(released?.processingStatus).toBe("PENDING");
+    expect(released?.providerExecutions).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "apify-linkedin", status: "FAILED", errorCode: "PROVIDER_INTERRUPTED" })]));
+    expect((await repository.findSearchResults(search.id, 1, 20)).jobs.map((job) => job.externalId)).toEqual([first.externalId]);
+    expect(await repository.claimSearch(search.id, "second-owner")).toBe(true);
+    expect(await repository.publishProviderOutcome(search.id, "first-owner", completed, [])).toBeNull();
+    expect(await repository.finishProgressiveSearch(search.id, "second-owner", [completed])).toBe(true);
   });
 
   it("adds provenance to a historical job without changing saved jobs or applications", async () => {
@@ -248,6 +414,11 @@ describe.runIf(Boolean(testDatabaseUrl))("isolated PostgreSQL search processing"
       expect((await fetch(`${baseUrl}/results`, { headers: { Cookie: otherCookie } })).status).toBe(404);
       expect((await fetch(`${baseUrl}/status`, { headers: { Cookie: otherCookie } })).status).toBe(404);
       expect((await fetch(`${baseUrl}/results`)).status).toBe(401);
+      const pending = await createSearch();
+      const cancelUrl = `http://127.0.0.1:${address.port}/api/v1/searches/${pending.id}/cancel`;
+      expect((await fetch(cancelUrl, { method: "POST", headers: { Cookie: otherCookie } })).status).toBe(404);
+      expect((await fetch(cancelUrl, { method: "POST", headers: { Cookie: ownerCookie } })).status).toBe(200);
+      expect((await repository.findSearchById(pending.id))?.processingStatus).toBe("CANCELLED");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       await database.user.delete({ where: { id: otherUser.id } });

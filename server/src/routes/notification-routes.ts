@@ -1,0 +1,12 @@
+import { Router } from "express";
+import { requireAuthentication } from "../middleware/authentication.js";
+import { notificationController as controller } from "../controllers/notification-controller.js";
+export const notificationRoutes = Router();
+notificationRoutes.use(requireAuthentication);
+notificationRoutes.get("/", controller.list);
+notificationRoutes.get("/preferences", controller.preferences);
+notificationRoutes.put("/preferences", controller.save);
+notificationRoutes.get("/digest", controller.digest);
+notificationRoutes.post("/read-all", controller.readAll);
+notificationRoutes.post("/:id/read", controller.read);
+notificationRoutes.delete("/:id", controller.dismiss);

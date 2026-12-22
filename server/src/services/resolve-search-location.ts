@@ -22,18 +22,16 @@ export async function resolveSearchLocation(userId: string, input: JobSearchPara
   const location = normalizeLocationAlias(input.location || preferred || account.profile?.location || fallbackCountry?.name || "");
   if (!location) throw new AppError(400, "LOCATION_REQUIRED", "Choose a location or Worldwide before searching.");
   if (/^worldwide$/i.test(location)) return { ...input, location: "", locationKind: "worldwide", locationCountryCode: undefined };
-  if (input.locationCountryCode) return { ...input, location };
-
   const parts = location.split(",").map((part) => part.trim());
   const country = await prisma.geoLocation.findFirst({
     where: { kind: "country", name: { equals: parts.at(-1) || location, mode: "insensitive" } },
   });
   const city = country && parts.length === 1 ? null : await prisma.geoLocation.findFirst({
     where: { kind: "city", name: { equals: parts[0], mode: "insensitive" },
-      ...(country?.countryCode || account.defaultCountryCode ? { countryCode: country?.countryCode ?? account.defaultCountryCode ?? "" } : {}) },
+      ...(input.locationCountryCode || country?.countryCode || account.defaultCountryCode ? { countryCode: input.locationCountryCode ?? country?.countryCode ?? account.defaultCountryCode ?? "" } : {}) },
     orderBy: { population: "desc" },
   });
-  const countryCode = country?.countryCode ?? city?.countryCode;
+  const countryCode = input.locationCountryCode ?? country?.countryCode ?? city?.countryCode;
   return {
     ...input,
     location,

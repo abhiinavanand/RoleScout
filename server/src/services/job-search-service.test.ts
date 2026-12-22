@@ -1,10 +1,57 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { JobSearchService } from "./job-search-service.js";
 import type { JobSearchProvider } from "../providers/job-search/job-search-provider.js";
 import type { NormalizedJob } from "../types/jobs.js";
 import { jobSearchSchema } from "../types/jobs.js";
+import { JobSearchOrchestrator } from "../providers/job-search/job-search-orchestrator.js";
+import type { ProviderExecution } from "../types/jobs.js";
 
 describe("search session persistence", () => {
+  it("publishes filtered results while another mocked provider is still running", async () => {
+    let finishSlow: (() => void) | undefined;
+    const slowGate = new Promise<void>((resolve) => { finishSlow = resolve; });
+    let publishedFirst: (() => void) | undefined;
+    const firstPublication = new Promise<void>((resolve) => { publishedFirst = resolve; });
+    const search = { id: "progressive-search", query: "Engineer", location: "Bengaluru, India", filters: { page: 1, limit: 20, locationKind: "city", locationCountryCode: "IN" }, processingStatus: "PENDING", providerExecutions: [] as ProviderExecution[] };
+    const results: Array<{ id: string; title: string; jobUrl: string }> = [];
+    const replace = (execution: ProviderExecution) => { search.providerExecutions = [...search.providerExecutions.filter((item) => item.provider !== execution.provider), execution]; };
+    const repository = {
+      createSearch: async () => search,
+      findSearchById: async () => search,
+      claimSearch: async () => { search.processingStatus = "PROCESSING"; return true; },
+      markSearchFailedIfClaimed: async () => false,
+      releaseSearchClaim: async () => false,
+      completeSearch: vi.fn(async () => []),
+      recordProviderStarted: async (_id: string, _attempt: string, execution: ProviderExecution) => { replace(execution); return true; },
+      publishProviderOutcome: async (_id: string, _attempt: string, execution: ProviderExecution, jobs: NormalizedJob[]) => {
+        replace(execution);
+        for (const job of jobs) results.push({ id: job.externalId, title: job.title, jobUrl: job.jobUrl });
+        if (execution.provider === "fast") publishedFirst?.();
+        return jobs.length;
+      },
+      finishProgressiveSearch: async () => { search.processingStatus = "COMPLETED"; return true; },
+      findSearchResults: async () => ({ jobs: [...results] }),
+    };
+    const provider = new JobSearchOrchestrator([
+      { source: "fast", searchJobs: async () => ({ jobs: [
+        { externalId: "india", title: "Engineer", companyName: "A", location: "Bengaluru, India", jobUrl: "https://example.com/india" },
+        { externalId: "us", title: "Engineer", companyName: "A", location: "New York, USA", jobUrl: "https://example.com/us" },
+      ], hasNextPage: false }) },
+      { source: "slow", searchJobs: async () => { await slowGate; return { jobs: [{ externalId: "second", title: "Engineer", companyName: "B", location: "Bengaluru, India", jobUrl: "https://example.com/second" }], hasNextPage: false }; } },
+    ], { maxConcurrentProviders: 2, maxProviderRequests: 5, requestTimeoutMs: 1000, retryCount: 0 });
+    const processing = new JobSearchService(repository, provider).process(search.id);
+    await firstPublication;
+    expect(search.processingStatus).toBe("PROCESSING");
+    expect(results.map((job) => job.id)).toEqual(["india"]);
+    expect(search.providerExecutions.find((item) => item.provider === "fast")?.status).toBe("COMPLETED");
+    expect(search.providerExecutions.find((item) => item.provider === "slow")?.status).toBe("RUNNING");
+    finishSlow?.();
+    await processing;
+    expect(results.map((job) => job.id)).toEqual(["india", "second"]);
+    expect(search.processingStatus).toBe("COMPLETED");
+    expect(repository.completeSearch).not.toHaveBeenCalled();
+  });
+
   it("does not associate explicitly US-located jobs with an India search", async () => {
     let associatedJobs: NormalizedJob[] = [];
     const repository = {

@@ -6,6 +6,7 @@ describe("skill normalization", () => {
     expect(normalizeSkill("ReactJS")).toBe("React");
     expect(normalizeSkill("Postgres")).toBe("PostgreSQL");
     expect(normalizeSkill("TS")).toBe("TypeScript");
+    expect(normalizeSkills(["NodeJS", "Node.js", "REST APIs", "REST", "SQL", "PostgreSQL"])).toEqual(["Node.js", "REST", "SQL", "PostgreSQL"]);
   });
 
   it("removes duplicate canonical skills", () => {

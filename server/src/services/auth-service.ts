@@ -60,7 +60,13 @@ export class AuthService {
   }
 
   verifySessionToken(token: string): { userId: string; sessionVersion: number } {
-    const payload = jwt.verify(token, env.AUTH_SECRET);
+    let payload: string | jwt.JwtPayload;
+    try {
+      payload = jwt.verify(token, env.AUTH_SECRET);
+    } catch (error) {
+      if (error instanceof jwt.JsonWebTokenError) throw new AppError(401, "INVALID_SESSION", "Your session is invalid or expired.");
+      throw error;
+    }
     if (
       typeof payload === "string"
       || typeof payload.sub !== "string"

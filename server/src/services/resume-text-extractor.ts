@@ -6,10 +6,9 @@ export type ResumeFormat = "pdf" | "docx";
 
 export async function extractResumeText(buffer: Buffer, format: ResumeFormat): Promise<string> {
   try {
-    const textResult = format === "pdf"
-      ? await extractPdfText(buffer)
-      : await mammoth.extractRawText({ buffer });
-    const rawText = "text" in textResult ? textResult.text : "";
+    const rawText = format === "pdf"
+      ? (await extractPdfText(buffer)).text
+      : (await mammoth.extractRawText({ buffer })).value;
     const text = rawText.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     if (!text) throw new AppError(422, "EMPTY_RESUME", "The resume did not contain readable text.");
     return text.slice(0, 100_000);

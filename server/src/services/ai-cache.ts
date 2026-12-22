@@ -4,7 +4,8 @@ import { redisClient } from "../config/redis.js";
 export const ANALYSIS_VERSION = "3";
 
 export function analysisCacheKey(kind: "resume" | "job", provider: string, model: string, content: string): string {
-  const hash = createHash("sha256").update(`${ANALYSIS_VERSION}\0${provider}\0${model}\0${content}`).digest("hex");
+  const version = kind === "resume" ? "4" : ANALYSIS_VERSION;
+  const hash = createHash("sha256").update(`${version}\0${provider}\0${model}\0${content}`).digest("hex");
   return `rolescout:analysis:${kind}:${hash}`;
 }
 

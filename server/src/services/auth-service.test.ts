@@ -91,5 +91,7 @@ describe("AuthService", () => {
     expect(() => service.verifySessionToken("not-a-jwt")).toThrow();
     const expiredToken = jwt.sign({ sub: baseUser.id, sessionVersion: 0 }, env.AUTH_SECRET, { expiresIn: -1 });
     expect(() => service.verifySessionToken(expiredToken)).toThrow();
+    const foreignToken = jwt.sign({ sub: baseUser.id, sessionVersion: 0 }, "another-local-test-secret-long-enough-to-sign");
+    expect(() => service.verifySessionToken(foreignToken)).toThrowError(expect.objectContaining({ statusCode: 401, code: "INVALID_SESSION" }));
   });
 });

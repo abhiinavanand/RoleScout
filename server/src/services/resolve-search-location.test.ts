@@ -24,6 +24,13 @@ describe("effective job search location", () => {
     expect(result).toMatchObject({ location: "London, United Kingdom", locationCountryCode: "GB", locationKind: "city" });
   });
 
+  it("resolves a typed Raipur city even when the client supplies India", async () => {
+    database.geoLocation.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ name: "Raipur", countryCode: "IN" });
+    const result = await resolveSearchLocation("user", { ...search("raipur"), locationCountryCode: "IN", locationKind: "custom" });
+    expect(result).toMatchObject({ location: "raipur", locationCountryCode: "IN", locationKind: "city" });
+    expect(database.geoLocation.findFirst).toHaveBeenCalledTimes(2);
+  });
+
   it("uses the first profile preference before the account country", async () => {
     database.user.findUnique.mockResolvedValue({ defaultCountryCode: "IN", profile: { location: "Pune", preferences: { locations: ["Bangalore, India"] } } });
     database.geoLocation.findFirst.mockResolvedValueOnce({ name: "India", countryCode: "IN" }).mockResolvedValueOnce({ name: "Bengaluru", countryCode: "IN" });

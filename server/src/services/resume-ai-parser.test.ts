@@ -38,7 +38,7 @@ describe("configured resume parser", () => {
     const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "{}" } }] }));
     await expect(new ConfiguredResumeParser(request as typeof fetch).parseResume("Engineer")).resolves.toMatchObject({ skills: [] });
     expect(request).toHaveBeenCalledTimes(2);
-    request.mockResolvedValue(Response.json({ choices: [{ message: { content: '{"skills":"wrong"}' } }] }));
+    request.mockResolvedValue(Response.json({ choices: [{ message: { content: '{"skills":{"name":"wrong"}}' } }] }));
     await expect(new ConfiguredResumeParser(request as typeof fetch).parseResume("Engineer")).rejects.toThrow();
   });
   it("stops immediately when Gemini reports a quota error", async () => {
@@ -77,6 +77,51 @@ describe("configured resume parser", () => {
     const result = await new ConfiguredResumeParser(request as typeof fetch).parseResume("Cloud Certificate\nhttps://example.test/profile", { force: true });
     expect(result.certifications.map((item) => item.name)).toEqual(["Cloud Certificate"]);
     expect(result.links).toEqual([{ label: "Link", url: "https://example.test/profile" }]);
+  });
+  it("ignores invalid Gemini link URLs without discarding the resume analysis", async () => {
+    configured.RESUME_AI_PROVIDER = "gemini";
+    const source = "Backend Intern at Acme\nJob Tracker\nhttps://example.test/profile";
+    const content = JSON.stringify({
+      experience: [{ role: "Backend Intern", company: "Acme", kind: "internship" }],
+      projects: [{ name: "Job Tracker" }],
+      links: [{ label: "Email", url: "" }, { label: "Portfolio", url: "example.test/portfolio" }, { label: "Profile", url: "https://example.test/profile" }],
+    });
+    const request = vi.fn(async () => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: content }] } }] }));
+    const result = await new ConfiguredResumeParser(request as typeof fetch).parseResume(source, { force: true });
+    expect(result.experience).toHaveLength(1);
+    expect(result.projects).toHaveLength(1);
+    expect(result.links).toEqual([{ label: "Profile", url: "https://example.test/profile" }]);
+  });
+  it("normalizes evidenced Gemini variations and separates internships from personal projects", async () => {
+    configured.RESUME_AI_PROVIDER = "gemini";
+    const source = "Backend Intern at Acme\nBuilt REST APIs with NodeJS and PostgreSQL\nPersonal project: Job Tracker\nUsed SQL and Node.js\nBachelor of Science at Example University";
+    const content = JSON.stringify({
+      skills: "NodeJS, PostgreSQL, SQL, REST APIs, Kubernetes",
+      experience: [
+        { role: "Backend Intern", employer: "Acme", kind: "Intern", evidence: "Backend Intern at Acme", responsibilities: "Built REST APIs with NodeJS and PostgreSQL", technologies: "NodeJS, PostgreSQL" },
+        { title: "Job Tracker", kind: "personal project", evidence: "Job Tracker", technologies: "SQL, Node.js" },
+      ],
+      education: [{ degree: "Bachelor of Science", institution: "Example University" }],
+    });
+    const request = vi.fn(async () => Response.json({ candidates: [{ content: { parts: [{ text: content }] } }] }));
+    const result = await new ConfiguredResumeParser(request as typeof fetch).parseResume(source, { force: true });
+    expect(result.experience).toHaveLength(1);
+    expect(result.experience[0]).toMatchObject({ role: "Backend Intern", company: "Acme", kind: "internship" });
+    expect(result.projects.map((project) => project.name)).toEqual(["Job Tracker"]);
+    expect(result.skills).toEqual(["Node.js", "PostgreSQL", "SQL", "REST"]);
+    expect(result.education).toHaveLength(1);
+  });
+  it("accepts fenced JSON, grouped skills and a single evidenced project", async () => {
+    configured.RESUME_AI_PROVIDER = "gemini";
+    const source = "Job Tracker\nBuilt REST APIs with NodeJS and SQL\n2024";
+    const content = "```json\n" + JSON.stringify({
+      skills: { technical: ["REST APIs", "NodeJS", "SQL", "Unstated Skill"] },
+      projects: { title: "Job Tracker", evidence: "Job Tracker", startDate: 2024, technologies: "NodeJS, SQL" },
+    }) + "\n```";
+    const request = vi.fn(async () => Response.json({ candidates: [{ content: { parts: [{ thought: true }, { text: content }] } }] }));
+    const result = await new ConfiguredResumeParser(request as typeof fetch).parseResume(source, { force: true });
+    expect(result.projects).toMatchObject([{ name: "Job Tracker", startDate: "2024" }]);
+    expect(result.skills).toEqual(["REST", "Node.js", "SQL"]);
   });
   it("limits application planning to supplied verified fact IDs", async () => {
     configured.RESUME_AI_PROVIDER = "gemini";

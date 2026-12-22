@@ -8,12 +8,16 @@ const canonicalSkills = new Map<string, string>([
   ["postgres", "PostgreSQL"],
   ["postgresql", "PostgreSQL"],
   ["postgre sql", "PostgreSQL"],
+  ["sql", "SQL"],
   ["ts", "TypeScript"],
   ["typescript", "TypeScript"],
   ["js", "JavaScript"],
   ["javascript", "JavaScript"],
   ["rest apis", "REST"],
   ["rest api", "REST"],
+  ["restful api", "REST"],
+  ["restful apis", "REST"],
+  ["rest", "REST"],
 ]);
 
 export function normalizeSkill(skill: string): string {

@@ -1,7 +1,7 @@
 const providerNames: Record<string, string> = {
   "serpapi-google-jobs": "Google Jobs",
   "adzuna": "Adzuna",
-  "apify-linkedin": "LinkedIn via Apify",
+  "apify-linkedin": "LinkedIn",
   "company-board": "Company boards",
 };
 

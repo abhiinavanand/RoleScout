@@ -40,7 +40,8 @@ export function extractResumeFacts(profile: CandidateProfileData, suggestions: P
   const headline = profile.headline?.toLowerCase() ?? "";
   const seniority = /\bsenior\b/.test(headline) ? "senior"
     : /\b(junior|graduate|entry)\b/.test(headline) ? "entry" : null;
-  const internships = profile.experience.filter((item) => /\bintern(ship)?\b/i.test(`${item.role} ${item.name}`));
+  const internships = profile.experience.filter((item) => item.kind === "internship" || /\bintern(ship)?\b/i.test(`${item.role} ${item.name}`));
+  const professionalExperience = profile.experience.filter((item) => !internships.includes(item));
   const roles = [profile.headline, ...profile.experience.map((item) => item.role)].filter((role): role is string => Boolean(role?.trim()) && !/\b(b\.?tech|m\.?tech|bachelor|master|degree|university|college)\b/i.test(role ?? ""));
   return resumeFactsSchema.parse({
     professionalSummary: profile.summary,
@@ -49,7 +50,7 @@ export function extractResumeFacts(profile: CandidateProfileData, suggestions: P
     programmingLanguages: languages,
     frameworks,
     tools,
-    experience: profile.experience.map((item) => ({ role: item.role || item.name, company: item.company })),
+    experience: professionalExperience.map((item) => ({ role: item.role || item.name, company: item.company })),
     internships: internships.map((item) => ({ role: item.role || item.name, company: item.company })),
     education: profile.education.map((item) => item.institution || item.degree || item.name),
     certifications: profile.certifications.map((item) => item.name),

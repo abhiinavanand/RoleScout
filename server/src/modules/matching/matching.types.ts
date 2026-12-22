@@ -27,6 +27,8 @@ export type MatchBreakdown = {
 
 export type MatchResult = {
   score: number;
+  technicalScore: number | null;
+  suitabilityNote: string | null;
   confidence: number;
   breakdown: MatchBreakdown;
 };

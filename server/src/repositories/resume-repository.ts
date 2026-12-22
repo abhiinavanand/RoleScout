@@ -1,4 +1,4 @@
-import type { CandidateProfile, PrismaClient, Resume, ResumeAnalysis } from "@prisma/client";
+import type { CandidateProfile, Prisma, PrismaClient, Resume, ResumeAnalysis } from "@prisma/client";
 import type { CandidateProfileData } from "../types/profile.js";
 import type { ResumeFacts } from "../services/resume-facts.js";
 import { candidateProfileSchema } from "../types/profile.js";
@@ -20,8 +20,15 @@ export class ResumeRepository {
     return this.database.resume.findUnique({ where: { id } });
   }
 
-  latestForUser(userId: string): Promise<Resume | null> {
-    return this.database.resume.findFirst({ where: { userId, processingStatus: "COMPLETED" }, orderBy: { createdAt: "desc" } });
+  async latestForUser(userId: string): Promise<Resume | null> {
+    const successful = await this.getLatestSuccessfulAnalysis(userId);
+    if (successful) return this.database.resume.findFirst({ where: { id: successful.resumeId, userId, processingStatus: "COMPLETED" } });
+    const active = await this.database.resumeAnalysis.findFirst({
+      where: { userId, resume: { processingStatus: "COMPLETED" } },
+      orderBy: { updatedAt: "desc" },
+      include: { resume: true },
+    });
+    return active?.resume ?? this.database.resume.findFirst({ where: { userId, processingStatus: "COMPLETED" }, orderBy: { createdAt: "desc" } });
   }
 
   markProcessing(id: string): Promise<Resume> {
@@ -57,12 +64,42 @@ export class ResumeRepository {
     return this.database.resumeAnalysis.findFirst({ where: { userId, resumeId } });
   }
 
+  getLatestSuccessfulAnalysis(userId: string): Promise<ResumeAnalysis | null> {
+    return this.database.resumeAnalysis.findFirst({
+      where: { userId, source: { in: ["gemini", "openai", "ai"] }, resume: { processingStatus: "COMPLETED" } },
+      orderBy: { updatedAt: "desc" },
+    });
+  }
+
+  async getActiveResumeId(userId: string): Promise<string | null> {
+    const successful = await this.getLatestSuccessfulAnalysis(userId);
+    if (successful) return successful.resumeId;
+    const analysis = await this.database.resumeAnalysis.findFirst({
+      where: { userId, resume: { processingStatus: "COMPLETED" } },
+      orderBy: { updatedAt: "desc" },
+      select: { resumeId: true },
+    });
+    return analysis?.resumeId ?? null;
+  }
+
   saveAnalysis(userId: string, resumeId: string, source: "openai" | "gemini" | "ai" | "deterministic", profile: CandidateProfileData, facts: ResumeFacts): Promise<ResumeAnalysis> {
     return this.database.resumeAnalysis.upsert({
       where: { resumeId },
       create: { userId, resumeId, source, extractedProfile: profile, facts },
       update: { source, extractedProfile: profile, facts },
     });
+  }
+
+  async saveParsedAnalysis(userId: string, resumeId: string, source: "openai" | "gemini" | "ai" | "deterministic", profile: CandidateProfileData, facts: ResumeFacts): Promise<CandidateProfile> {
+    return this.database.$transaction(async (transaction) => {
+      const savedProfile = await mergeExtractedProfile(transaction, userId, profile);
+      await transaction.resumeAnalysis.upsert({
+        where: { resumeId },
+        create: { userId, resumeId, source, extractedProfile: profile, facts },
+        update: { source, extractedProfile: profile, facts },
+      });
+      return savedProfile;
+    }, { isolationLevel: "Serializable" });
   }
 
   saveProfile(userId: string, profile: CandidateProfileData, preservePreferences = false): Promise<CandidateProfile> {
@@ -75,19 +112,24 @@ export class ResumeRepository {
   }
 
   saveExtractedProfile(userId: string, extracted: CandidateProfileData): Promise<CandidateProfile> {
-    return this.database.$transaction(async (transaction) => {
-      const current = await transaction.candidateProfile.findUnique({ where: { userId } });
-      if (!current) return transaction.candidateProfile.create({ data: { userId, ...extracted } });
-      const previousAnalysis = await transaction.resumeAnalysis.findFirst({ where: { userId }, orderBy: { updatedAt: "desc" } });
-      const baseline = previousAnalysis ? candidateProfileSchema.safeParse(previousAnalysis.extractedProfile) : null;
-      const currentData = candidateProfileSchema.parse(current);
-      const merged = { ...extracted, preferences: currentData.preferences };
-      for (const field of extractedFields) {
-        if (!baseline?.success || JSON.stringify(currentData[field]) !== JSON.stringify(baseline.data[field])) {
-          Object.assign(merged, { [field]: currentData[field] });
-        }
-      }
-      return transaction.candidateProfile.update({ where: { userId }, data: merged });
-    }, { isolationLevel: "Serializable" });
+    return this.database.$transaction((transaction) => mergeExtractedProfile(transaction, userId, extracted), { isolationLevel: "Serializable" });
   }
+}
+
+async function mergeExtractedProfile(transaction: Prisma.TransactionClient, userId: string, extracted: CandidateProfileData): Promise<CandidateProfile> {
+  const current = await transaction.candidateProfile.findUnique({ where: { userId } });
+  if (!current) return transaction.candidateProfile.create({ data: { userId, ...extracted } });
+  const previousAnalysis = await transaction.resumeAnalysis.findFirst({
+    where: { userId, source: { in: ["gemini", "openai", "ai"] }, resume: { processingStatus: "COMPLETED" } },
+    orderBy: { updatedAt: "desc" },
+  }) ?? await transaction.resumeAnalysis.findFirst({ where: { userId }, orderBy: { updatedAt: "desc" } });
+  const baseline = previousAnalysis ? candidateProfileSchema.safeParse(previousAnalysis.extractedProfile) : null;
+  const currentData = candidateProfileSchema.parse(current);
+  const merged = { ...extracted, preferences: currentData.preferences };
+  for (const field of extractedFields) {
+    if (!baseline?.success || JSON.stringify(currentData[field]) !== JSON.stringify(baseline.data[field])) {
+      Object.assign(merged, { [field]: currentData[field] });
+    }
+  }
+  return transaction.candidateProfile.update({ where: { userId }, data: merged });
 }

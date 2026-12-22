@@ -35,7 +35,13 @@ export const searchJobs: RequestHandler = async (request, response, next) => {
     if (input.providers?.some((provider) => !providerRegistry.capabilities.some((capability) => capability.provider === provider && capability.configured))) {
       throw new AppError(400, "UNKNOWN_JOB_PROVIDER", "A selected job provider is not configured.");
     }
-    const search = await searchService.createPendingSearch(request.user.id, input);
+    const rawIdempotencyKey = request.get("Idempotency-Key");
+    const idempotencyKey = rawIdempotencyKey ? z.string().uuid().parse(rawIdempotencyKey) : undefined;
+    const search = await searchService.createPendingSearch(request.user.id, input, idempotencyKey);
+    if (["COMPLETED", "FAILED", "CANCELLED"].includes(search.processingStatus)) {
+      response.status(202).json({ success: true, data: { searchId: search.id, processingStatus: search.processingStatus } });
+      return;
+    }
     const queueJob = await enqueueJobDiscovery({ searchId: search.id });
     response.status(202).json({ success: true, data: { searchId: search.id, processingStatus: search.processingStatus, jobId: queueJob.id } });
   } catch (error) {
@@ -66,7 +72,8 @@ export const getSearchStatus: RequestHandler = async (request, response, next) =
     const { id } = idSchema.parse(request.params);
     const search = await repository.findSearchForUser(id, request.user.id);
     if (!search) throw new AppError(404, "SEARCH_NOT_FOUND", "Search history entry not found.");
-    response.json({ success: true, data: { id: search.id, location: search.location, processingStatus: search.processingStatus, processingErrorCode: search.processingErrorCode, providerExecutions: search.providerExecutions ?? [] } });
+    const resultCount = await prisma.jobSearchResult.count({ where: { searchId: id } });
+    response.json({ success: true, data: { id: search.id, location: search.location, processingStatus: search.processingStatus, processingErrorCode: search.processingErrorCode, createdAt: search.createdAt, processingStartedAt: search.processingStartedAt, processingCompletedAt: search.processingCompletedAt, resultCount, providerExecutions: search.providerExecutions ?? [] } });
   } catch (error) {
     next(error);
   }
@@ -79,7 +86,7 @@ export const getSearchResults: RequestHandler = async (request, response, next) 
     const { page, limit, source } = z.object({ page: z.coerce.number().int().min(1).max(100).default(1), limit: z.coerce.number().int().min(1).max(50).default(20), source: z.string().min(1).max(120).optional() }).parse(request.query);
     const search = await repository.findSearchForUser(id, request.user.id);
     if (!search) throw new AppError(404, "SEARCH_NOT_FOUND", "Search history entry not found.");
-    const result = search.processingStatus === "COMPLETED" ? await repository.findSearchResults(id, page, limit, source) : { jobs: [], total: 0 };
+    const result = await repository.findSearchResults(id, page, limit, source);
     response.json({ success: true, data: { search: { id: search.id, query: search.query, location: search.location, filters: search.filters, processingStatus: search.processingStatus, processingErrorCode: search.processingErrorCode, providerExecutions: search.providerExecutions ?? [] }, jobs: result.jobs.map(publicJob), pagination: { page, limit, total: result.total, hasNextPage: page * limit < result.total } } });
   } catch (error) { next(error); }
 };
@@ -130,10 +137,10 @@ export const listSearches: RequestHandler = async (request, response, next) => {
     if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
     const searches = await repository.listSearches(request.user.id);
     const configuredProviders = new Set(providerRegistry.capabilities.filter((provider) => provider.configured).map((provider) => provider.provider));
-    response.json({ success: true, data: { searches: searches.map((search) => {
+    response.json({ success: true, data: { searches: searches.map(({ _count, ...search }) => {
       const historical = parseHistoricalSearchFilters(search.filters);
       const missingProvider = historical.filters.providers?.some((provider) => !configuredProviders.has(provider));
-      return { ...search, ...historical, unsupportedFilters: missingProvider ? [...historical.unsupportedFilters, "unavailable providers"] : historical.unsupportedFilters };
+      return { ...search, ...historical, resultCount: _count.results, unsupportedFilters: missingProvider ? [...historical.unsupportedFilters, "unavailable providers"] : historical.unsupportedFilters };
     }) } });
   } catch (error) {
     next(error);
@@ -147,6 +154,28 @@ export const deleteSearch: RequestHandler = async (request, response, next) => {
     const deleted = await repository.deleteSearch(id, request.user.id);
     if (!deleted) throw new AppError(404, "SEARCH_NOT_FOUND", "Search history entry not found.");
     response.json({ success: true, data: { deleted: true } });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const cancelSearch: RequestHandler = async (request, response, next) => {
+  try {
+    if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
+    const { id } = idSchema.parse(request.params);
+    const outcome = await repository.cancelSearch(id, request.user.id);
+    if (outcome === "missing") throw new AppError(404, "SEARCH_NOT_FOUND", "Search not found.");
+    response.json({ success: true, data: { cancelled: outcome === "cancelled" } });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const cancelPendingSearches: RequestHandler = async (request, response, next) => {
+  try {
+    if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
+    const cancelledCount = await repository.cancelPendingSearches(request.user.id);
+    response.json({ success: true, data: { cancelledCount } });
   } catch (error) {
     next(error);
   }

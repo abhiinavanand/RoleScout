@@ -89,6 +89,31 @@ describe("calculateMatch", () => {
     expect(result.breakdown.skills.missing).toEqual(["Docker"]);
   });
 
+  it("recognizes NodeJS and REST APIs while keeping SQL and PostgreSQL distinct", () => {
+    const aligned = calculateMatch({ ...candidate, skills: ["NodeJS", "REST APIs", "SQL"] }, job({ description: "Node.js, REST API and PostgreSQL" }));
+    expect(aligned.breakdown.skills.matched).toEqual(["Node.js", "REST"]);
+    expect(aligned.breakdown.skills.missing).toEqual(["PostgreSQL"]);
+    expect(calculateMatch({ ...candidate, skills: ["PostgreSQL"] }, job({ rawData: { requiredSkills: ["SQL"] }, description: "SQL" })).breakdown.skills.missing).toEqual(["SQL"]);
+  });
+
+  it("keeps technical compatibility separate and downranks unsupported senior roles", () => {
+    const intern = { ...candidate, skills: ["NodeJS", "PostgreSQL", "REST APIs"], yearsOfExperience: null, experience: [{ ...candidate.experience[0], kind: "internship" as const }] };
+    const senior = calculateMatch(intern, job({ title: "Senior Backend Developer", description: "NodeJS, PostgreSQL and REST APIs." }));
+    const junior = calculateMatch(intern, job({ title: "Junior Backend Developer", description: "NodeJS, PostgreSQL and REST APIs." }));
+    expect(senior.breakdown.experience.score).toBe(20);
+    expect(senior.technicalScore).toBe(100);
+    expect(senior.score).toBeLessThanOrEqual(60);
+    expect(junior.score).toBeGreaterThan(senior.score);
+    expect(senior.suitabilityNote).toMatch(/seniority/);
+  });
+
+  it("leaves unstated requirements unknown", () => {
+    const sparse = calculateMatch({ ...candidate, yearsOfExperience: null, experience: [] }, job({ title: "Backend Developer", description: "Build useful software." }));
+    expect(sparse.technicalScore).toBeNull();
+    expect(sparse.breakdown.skills.available).toBe(false);
+    expect(sparse.breakdown.experience.available).toBe(false);
+  });
+
   it("does not treat an academic headline as a target role and recognizes YoE", () => {
     const academic = { ...candidate, headline: "B.Tech in Computer Science Engineering", experience: [] };
     const result = calculateMatch(academic, job({ title: "Senior Backend Developer", description: "7+ YoE. Golang, PHP and Spring Boot." }));
@@ -107,5 +132,21 @@ describe("calculateMatch", () => {
   it("keeps centralized weights valid", () => {
     expect(MATCH_WEIGHT_TOTAL).toBe(100);
     expect(Object.values(MATCH_WEIGHTS).reduce((sum, weight) => sum + weight, 0)).toBe(100);
+  });
+
+  it("matches both Backend and DevOps roles without diluting role relevance", () => {
+    const combined: MatchingCandidate = {
+      ...candidate,
+      headline: "Backend & DevOps Developer",
+      yearsOfExperience: null,
+      skills: ["Node.js", "PostgreSQL", "Docker", "Kubernetes", "Jenkins", "Terraform", "GitHub Actions"],
+      experience: [{ ...candidate.experience[0], role: "Backend & DevOps Intern", kind: "internship" }],
+      preferences: { targetRoles: ["Backend Developer", "DevOps Engineer"], industries: [], locations: [], workModes: [], employmentTypes: [], minimumSalary: null, salaryCurrency: null, experienceLevels: [], willingToRelocate: false, excludedCompanies: [], excludedKeywords: [] },
+    };
+    const devopsMatch = calculateMatch(combined, job({ title: "DevOps Engineer", description: "Docker, Kubernetes, Terraform, Jenkins and CI/CD." }));
+    const backendMatch = calculateMatch(combined, job({ title: "Backend Developer", description: "Node.js and PostgreSQL." }));
+    expect(devopsMatch.breakdown.role.score).toBe(100);
+    expect(backendMatch.breakdown.role.score).toBe(100);
+    expect(devopsMatch.breakdown.skills.matched).toEqual(expect.arrayContaining(["Docker", "Kubernetes", "Terraform", "Jenkins"]));
   });
 });

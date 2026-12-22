@@ -64,8 +64,7 @@ export function deduplicateAcrossProviders(jobs: NormalizedJob[]): NormalizedJob
   const seen = new Map<string, NormalizedJob>();
   const unique: NormalizedJob[] = [];
   for (const job of jobs) {
-    const identity = [canonicalJobUrl(job.jobUrl), job.companyName, job.title, job.location ?? ""]
-      .map((value) => value.toLowerCase().replace(/\s+/g, " ").trim()).join("|");
+    const identity = jobIdentity(job);
     const existing = seen.get(identity);
     const origin = { source: job.source, externalId: job.externalId, jobUrl: job.jobUrl };
     if (existing) {
@@ -77,6 +76,11 @@ export function deduplicateAcrossProviders(jobs: NormalizedJob[]): NormalizedJob
     }
   }
   return unique;
+}
+
+export function jobIdentity(job: Pick<NormalizedJob, "jobUrl" | "companyName" | "title" | "location">): string {
+  return [canonicalJobUrl(job.jobUrl), job.companyName, job.title, job.location ?? ""]
+    .map((value) => value.toLowerCase().replace(/\s+/g, " ").trim()).join("|");
 }
 
 export function fingerprintJob(job: Pick<NormalizedJob, "companyName" | "title" | "location" | "jobUrl"> | ProviderJob): string {

@@ -12,6 +12,8 @@ export const jobSearchSchema = z.object({
   remote: z.boolean().optional(),
   employmentType: employmentTypeSchema.optional(),
   experienceLevel: experienceLevelSchema.optional(),
+  strictExperience: z.boolean().optional(),
+  strictLocation: z.boolean().optional(),
   providers: z.array(z.string().min(1).max(120)).min(1).max(50).optional(),
   page: z.coerce.number().int().min(1).max(100).optional().default(1),
   limit: z.coerce.number().int().min(1).max(50).optional().default(20),
@@ -81,13 +83,50 @@ export type ProviderSearchResult = {
   coverage?: "EXHAUSTED" | "TARGET_REACHED" | "BUDGET_LIMITED" | "DEPTH_LIMITED" | "UNKNOWN";
 };
 
+export type ProviderRejectionCounts = {
+  remoteMismatch?: number;
+  employmentMismatch?: number;
+  countryMismatch?: number;
+  cityMismatch?: number;
+};
+
 export type ProviderExecution = {
   provider: string;
-  status: "COMPLETED" | "FAILED" | "CANCELLED";
+  status: "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
   resultCount: number;
   durationMs: number;
   attempts: number;
   httpRequests: number;
+  startedAt?: string;
   errorCode?: string;
   coverage?: "EXHAUSTED" | "TARGET_REACHED" | "BUDGET_LIMITED" | "DEPTH_LIMITED" | "UNKNOWN";
+  eligibleCount?: number;
+  rejectionCounts?: ProviderRejectionCounts;
 };
+
+const providerExecutionSchema = z.object({
+  provider: z.string(),
+  status: z.enum(["RUNNING", "COMPLETED", "FAILED", "CANCELLED"]),
+  resultCount: z.number().int().nonnegative(),
+  durationMs: z.number().nonnegative(),
+  attempts: z.number().int().nonnegative(),
+  httpRequests: z.number().int().nonnegative(),
+  startedAt: z.string().datetime().optional(),
+  errorCode: z.string().optional(),
+  coverage: z.enum(["EXHAUSTED", "TARGET_REACHED", "BUDGET_LIMITED", "DEPTH_LIMITED", "UNKNOWN"]).optional(),
+  eligibleCount: z.number().int().nonnegative().optional(),
+  rejectionCounts: z.object({
+    remoteMismatch: z.number().int().nonnegative().optional(),
+    employmentMismatch: z.number().int().nonnegative().optional(),
+    countryMismatch: z.number().int().nonnegative().optional(),
+    cityMismatch: z.number().int().nonnegative().optional(),
+  }).optional(),
+});
+
+export function parseProviderExecutions(value: unknown): ProviderExecution[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const parsed = providerExecutionSchema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
+}

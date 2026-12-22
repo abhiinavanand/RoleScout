@@ -1,4 +1,4 @@
-import type { Resume } from "@prisma/client";
+import type { Resume, ResumeAnalysis } from "@prisma/client";
 import { z } from "zod";
 import { env } from "../config/env.js";
 import { prisma } from "../config/database.js";
@@ -17,11 +17,11 @@ const MIME_TYPES = new Map<string, ResumeFormat>([["application/pdf", "pdf"], ["
 interface ResumeStore {
   create(userId: string, input: { originalFileName: string; mimeType: string; fileSize: number; storageKey: string; extractedText: string }): Promise<Resume>;
   latestForUser(userId: string): Promise<Resume | null>;
+  getLatestSuccessfulAnalysis(userId: string): Promise<ResumeAnalysis | null>;
   findForUser(id: string, userId: string): Promise<Resume | null>;
   deleteForUser(id: string, userId: string): Promise<boolean>;
   saveProfile(userId: string, profile: CandidateProfileData, preservePreferences?: boolean): Promise<unknown>;
-  saveExtractedProfile(userId: string, profile: CandidateProfileData): Promise<unknown>;
-  saveAnalysis(userId: string, resumeId: string, source: "openai" | "gemini" | "ai" | "deterministic", profile: CandidateProfileData, facts: ResumeFacts): Promise<unknown>;
+  saveParsedAnalysis(userId: string, resumeId: string, source: "openai" | "gemini" | "ai" | "deterministic", profile: CandidateProfileData, facts: ResumeFacts): Promise<unknown>;
   markProcessing(id: string): Promise<Resume>;
   markCompleted(id: string): Promise<Resume>;
   markFailed(id: string, errorCode: string): Promise<Resume>;
@@ -69,8 +69,10 @@ export class ResumeService {
     const extractedText = await this.textExtractor(await this.storage.read(resume.storageKey), format);
     const { profile, source, suggestions } = await this.parse(extractedText);
     await this.repository.updateExtractedText(resumeId, extractedText);
-    await this.repository.saveExtractedProfile(resume.userId, profile);
-    await this.repository.saveAnalysis(resume.userId, resume.id, source, profile, extractResumeFacts(profile, suggestions));
+    if (source === "deterministic" && await this.repository.getLatestSuccessfulAnalysis(resume.userId)) {
+      throw new AppError(422, "AI_ANALYSIS_FAILED", "AI analysis failed. The previous successful resume analysis and matching profile were preserved.");
+    }
+    await this.repository.saveParsedAnalysis(resume.userId, resume.id, source, profile, extractResumeFacts(profile, suggestions));
     await this.repository.markCompleted(resumeId);
     return profile;
   }
@@ -79,8 +81,10 @@ export class ResumeService {
     const resume = await this.repository.latestForUser(userId);
     if (!resume) throw new AppError(404, "RESUME_NOT_FOUND", "Upload a resume before reparsing your profile.");
     const { profile, source, suggestions } = await this.parse(resume.extractedText, options);
-    await this.repository.saveExtractedProfile(userId, profile);
-    await this.repository.saveAnalysis(userId, resume.id, source, profile, extractResumeFacts(profile, suggestions));
+    if (source === "deterministic" && await this.repository.getLatestSuccessfulAnalysis(userId)) {
+      throw new AppError(422, "AI_ANALYSIS_FAILED", "AI reanalysis failed. The previous successful analysis and your profile corrections were preserved.");
+    }
+    await this.repository.saveParsedAnalysis(userId, resume.id, source, profile, extractResumeFacts(profile, suggestions));
     return profile;
   }
 
@@ -107,7 +111,8 @@ export class ResumeService {
           : error instanceof Error && /^AI provider returned \d{3}/.test(error.message) ? error.message
             : error instanceof Error && /not configured|daily request limit/i.test(error.message) ? error.message
               : "AI provider request failed.";
-      console.warn(JSON.stringify({ event: "resume_ai_fallback", reason: fallbackReason }));
+      console.warn(JSON.stringify({ event: "resume_ai_fallback", reason: fallbackReason,
+        validationPaths: error instanceof z.ZodError ? error.issues.map((issue) => issue.path.join(".")).slice(0, 20) : undefined }));
       const profile = parseResumeDeterministically(text);
       return { profile, source: "deterministic", suggestions: { analysis: { provider: "deterministic", model: env.RESUME_AI_PROVIDER === "none" ? null : env.RESUME_AI_PROVIDER === "gemini" ? env.GEMINI_MODEL : env.OPENAI_MODEL, fallbackReason, cacheHit: false, counts: { experience: profile.experience.length, projects: profile.projects.length, education: profile.education.length, skills: profile.skills.length } } } };
     }

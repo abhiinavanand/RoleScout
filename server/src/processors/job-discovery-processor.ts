@@ -12,6 +12,7 @@ import { incrementMetric } from "../observability/metrics.js";
 export async function processJobDiscovery(job: Job<JobDiscoveryPayload>): Promise<void> {
   const payload = jobDiscoveryPayloadSchema.parse(job.data);
   incrementMetric("rolescout_job_search_attempts_total", { job_type: "job_discovery" });
+  console.info(JSON.stringify({ event: "job_search_started", searchId: payload.searchId, queueWaitMs: job.processedOn ? job.processedOn - job.timestamp : null }));
   try {
     const finalAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
     await new JobSearchService(new JobRepository(prisma), createJobProviderRegistry().provider).process(payload.searchId, finalAttempt);

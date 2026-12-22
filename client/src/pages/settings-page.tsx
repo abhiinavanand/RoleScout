@@ -4,6 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as jobsApi from "../api/jobs";
 import * as settingsApi from "../api/settings";
 import * as googleApi from "../api/google";
+import { accentChoices, appearanceModes, applyAppearancePreferences, getAppearancePreferences } from "../features/appearance/appearance";
+import { ScheduleSettings } from "../features/discovery/schedule-settings";
+import { NotificationSettings } from "../features/notifications/notification-settings";
 
 export function SettingsPage() {
   const client = useQueryClient();
@@ -11,6 +14,11 @@ export function SettingsPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [revokeWarning, setRevokeWarning] = useState(false);
+  const [appearance, setAppearance] = useState(getAppearancePreferences);
+  function updateAppearance(next: typeof appearance) {
+    setAppearance(next);
+    applyAppearancePreferences(next);
+  }
   const oauthResult = new URLSearchParams(location.search).get("oauth");
   const google = useQuery({ queryKey: ["google-connections"], queryFn: googleApi.getGoogleConnections });
   const disconnect = useMutation({ mutationFn: googleApi.disconnectGmail, onSuccess: (result) => { setRevokeWarning(!result.revocationConfirmed); void client.invalidateQueries({ queryKey: ["google-connections"] }); } });
@@ -22,7 +30,13 @@ export function SettingsPage() {
 
   return <main className="dashboard settings-page">
     <h1>Settings</h1>
-    <p className="lead">Integration availability and today's AI usage. Configuration changes require a server restart.</p>
+    <p className="lead">Appearance, connections, and integration status.</p>
+    <ScheduleSettings />
+    <NotificationSettings />
+    <section className="settings-section" aria-labelledby="appearance-heading"><h2 id="appearance-heading">Appearance</h2><p className="muted">Your choices are saved in this browser.</p><div className="appearance-controls">
+      <div className="appearance-control"><span>Theme</span><div className="appearance-options" role="group" aria-label="Color theme">{appearanceModes.map((mode) => <button key={mode} type="button" className="appearance-option" aria-pressed={appearance.mode === mode} onClick={() => updateAppearance({ ...appearance, mode })}>{mode === "amoled" ? "AMOLED" : mode[0].toUpperCase() + mode.slice(1)}</button>)}</div></div>
+      <div className="appearance-control"><span>Accent color</span><div className="appearance-options" role="group" aria-label="Accent color">{accentChoices.map((accent) => <button key={accent} type="button" className="appearance-option" aria-pressed={appearance.accent === accent} onClick={() => updateAppearance({ ...appearance, accent })}><span className={`appearance-swatch appearance-swatch-${accent}`} aria-hidden="true" />{accent[0].toUpperCase() + accent.slice(1)}</button>)}</div></div>
+    </div></section>
     <section className="settings-section"><h2>Google account and Gmail</h2>
       {google.isLoading && <p className="muted">Checking Google connections…</p>}
       {google.error && <p className="form-error" role="alert">Could not load Google connection status.</p>}

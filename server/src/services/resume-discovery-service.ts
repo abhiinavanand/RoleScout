@@ -7,11 +7,13 @@ import { ResumeRepository } from "../repositories/resume-repository.js";
 import { candidateProfileSchema } from "../types/profile.js";
 import { AppError } from "../utils/errors.js";
 import { toStoredSearchFilters } from "./search-filters.js";
-import { planResumeSearch, planResumeSearches } from "./resume-search-planner.js";
+import { planResumeSearch, planResumeSearches, suggestedSearchRoles } from "./resume-search-planner.js";
+import { resumeFactsSchema } from "./resume-facts.js";
 import { resolveSearchLocation } from "./resolve-search-location.js";
+import type { CandidateProfileData } from "../types/profile.js";
 
-type SearchStore = Pick<JobRepository, "createSearch" | "createResumeSearch" | "createResumeLocationSearch">;
-type ProfileStore = Pick<ResumeRepository, "getProfile">;
+type SearchStore = Pick<JobRepository, "createProfileSearch" | "createResumeSearch" | "createResumeLocationSearch">;
+type ProfileStore = Pick<ResumeRepository, "getProfile" | "getLatestSuccessfulAnalysis">;
 
 export class ResumeDiscoveryService {
   constructor(
@@ -21,31 +23,56 @@ export class ResumeDiscoveryService {
     private readonly providerAvailable: () => boolean = () => createJobProviderRegistry().capabilities.some((item) => item.configured),
   ) {}
 
-  async preview(userId: string): Promise<{ plan: ReturnType<typeof planResumeSearch>; plannedLocations: number; providerAvailable: boolean }> {
+  private async planningData(userId: string) {
     const profile = await this.profiles.getProfile(userId);
     const parsed = profile ? candidateProfileSchema.parse(profile) : null;
-    return { plan: parsed ? planResumeSearch(parsed) : null, plannedLocations: parsed ? planResumeSearches(parsed).length : 0, providerAvailable: this.providerAvailable() };
+    const analysis = await this.profiles.getLatestSuccessfulAnalysis(userId);
+    const facts = analysis ? resumeFactsSchema.safeParse(analysis.facts) : null;
+    const suggestions = facts?.success ? { suggestedRoles: facts.data.suggestedRoles, experienceLevel: facts.data.experienceLevel } : {};
+    return { profile: parsed, suggestions };
   }
 
-  async startForUser(userId: string): Promise<JobSearch> {
-    const profile = await this.profiles.getProfile(userId);
+  async preview(userId: string) {
+    const { profile, suggestions } = await this.planningData(userId);
+    const plans = profile ? planResumeSearches(profile, suggestions) : [];
+    const suggestedRoles = profile ? suggestedSearchRoles(profile, suggestions) : [];
+    return { plan: profile ? planResumeSearch(profile, suggestions) : null, plans, suggestedRoles,
+      plannedLocations: new Set(plans.map((plan) => `${plan.locationKind}:${plan.location}`)).size,
+      providerAvailable: this.providerAvailable() };
+  }
+
+  async startForUser(userId: string, preferences?: Pick<CandidateProfileData["preferences"], "targetRoles" | "locations" | "experienceLevels">, onSearch?: (id: string) => Promise<void>): Promise<JobSearch> {
+    const { profile, suggestions } = await this.planningData(userId);
     if (!profile) throw new AppError(422, "PROFILE_INCOMPLETE", "Add a target role to your profile before discovering jobs.");
-    const plans = planResumeSearches(candidateProfileSchema.parse(profile));
+    const levelPlans = preferences?.experienceLevels.map((level) => planResumeSearches({
+      ...profile, preferences: { ...profile.preferences, ...preferences, experienceLevels: [level] },
+    }, suggestions)) ?? [];
+    const plans = preferences
+      ? Array.from({ length: Math.max(0, ...levelPlans.map((items) => items.length)) }, (_, index) =>
+        levelPlans.flatMap((items) => items[index] ? [{ ...items[index], strictExperience: true, strictLocation: true }] : []))
+        .flat().slice(0, 10)
+      : planResumeSearches(profile, suggestions);
     if (!plans.length) throw new AppError(422, "PROFILE_INCOMPLETE", "Add a target role to your profile before discovering jobs.");
     this.requireProvider();
     let firstSearch: JobSearch | null = null;
-    for (const candidatePlan of plans) {
-      const plan = await resolveSearchLocation(userId, candidatePlan);
-      const search = await this.searches.createSearch(userId, plan.query, plan.location || undefined, toStoredSearchFilters(plan));
+    const resolvedPlans = preferences ? await Promise.all(plans.map((plan) => resolveSearchLocation(userId, plan))) : null;
+    if (resolvedPlans?.some((plan) => plan.locationKind === "custom")) {
+      throw new AppError(422, "LOCATION_UNRESOLVED", "Choose a recognized city, country, Remote or Worldwide for scheduled discovery.");
+    }
+    for (const [index, candidatePlan] of plans.entries()) {
+      const plan = resolvedPlans?.[index] ?? await resolveSearchLocation(userId, candidatePlan);
+      const search = await this.searches.createProfileSearch(userId, plan.query, plan.location || undefined, toStoredSearchFilters(plan));
       firstSearch ??= search;
-      await this.enqueue({ searchId: search.id });
+      if (onSearch) await onSearch(search.id);
+      if (search.processingStatus === "PENDING") await this.enqueue({ searchId: search.id });
     }
     return firstSearch!;
   }
 
   async startForResume(userId: string, resumeId: string): Promise<JobSearch | null> {
-    const profile = await this.profiles.getProfile(userId);
-    const plans = profile ? planResumeSearches(candidateProfileSchema.parse(profile)) : [];
+    const { profile, suggestions } = await this.planningData(userId);
+    const plans = profile ? planResumeSearches(profile, suggestions).filter((plan) => profile.preferences.targetRoles.length > 0
+      || (!/^Junior\b/i.test(plan.query) && !/\bIntern$/i.test(plan.query))) : [];
     if (!plans.length || !this.providerAvailable()) return null;
     let firstSearch: JobSearch | null = null;
     for (const candidatePlan of plans) {
@@ -59,7 +86,7 @@ export class ResumeDiscoveryService {
         ? await this.searches.createResumeSearch(userId, resumeId, plan.query, plan.location || undefined, toStoredSearchFilters(plan))
         : await this.searches.createResumeLocationSearch(userId, resumeId, plan.query, plan.location || undefined, toStoredSearchFilters(plan));
       firstSearch ??= search;
-      await this.enqueue({ searchId: search.id });
+      if (search.processingStatus === "PENDING") await this.enqueue({ searchId: search.id });
     }
     return firstSearch;
   }

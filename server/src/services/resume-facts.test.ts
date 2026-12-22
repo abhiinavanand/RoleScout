@@ -10,6 +10,7 @@ describe("extractResumeFacts", () => {
     expect(facts.frameworks).toEqual(["React"]);
     expect(facts.softSkills).toEqual(["Leadership"]);
     expect(facts.internships).toEqual([{ role: "Software Intern", company: "Acme" }]);
+    expect(facts.experience).toEqual([]);
     expect(facts.seniority).toBe("senior");
     expect(facts.industries).toEqual([]);
     expect(facts.suggestions).toEqual([]);
