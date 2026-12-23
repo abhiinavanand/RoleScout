@@ -83,3 +83,5 @@ describe("resume-driven discovery", () => {
     await expect(service.startForUser("user-1")).rejects.toMatchObject({ code: "PROFILE_INCOMPLETE" });
   });
 });
+
+vi.mock("./discovery-control.js", () => ({ requireDiscoveryEnabled: async () => undefined, isDiscoveryEnabled: async () => true }));

@@ -9,12 +9,14 @@ import { JobSearchOrchestrator } from "./job-search-orchestrator.js";
 import { SerpApiJobSearchProvider } from "./serpapi-provider.js";
 import { RedisProviderRateLimiter } from "./provider-rate-limiter.js";
 import { bullRedisConnection } from "../../queues/queue-config.js";
+import { reserveProviderRequest } from "../../services/provider-quota-service.js";
 
 type ProviderConfig = Pick<typeof env,
   "JOB_SEARCH_API_KEY" | "ADZUNA_APP_ID" | "ADZUNA_APP_KEY" | "ADZUNA_COUNTRY" |
   "APIFY_API_TOKEN" | "APIFY_LINKEDIN_ACTOR_ID" | "APIFY_LINKEDIN_INPUT_TEMPLATE" |
   "APIFY_LINKEDIN_FIELD_MAP" | "APIFY_MAX_CHARGE_USD" | "JOB_COMPANY_BOARDS" |
   "JOB_PROVIDER_CONCURRENCY" | "JOB_PROVIDER_REQUEST_BUDGET" | "JOB_PROVIDER_TIMEOUT_MS" | "JOB_PROVIDER_RATE_LIMITS"
+  | "SERPAPI_ESTIMATED_REQUEST_USD" | "ADZUNA_ESTIMATED_REQUEST_USD"
 >;
 
 export type ProviderCapability = {
@@ -77,7 +79,8 @@ export function createJobProviderRegistry(config: ProviderConfig = env): {
       maxProviderRequests: config.JOB_PROVIDER_REQUEST_BUDGET,
       requestTimeoutMs: config.JOB_PROVIDER_TIMEOUT_MS,
       retryCount: 1,
-    }, new RedisProviderRateLimiter(bullRedisConnection, rateLimits)),
+    }, new RedisProviderRateLimiter(bullRedisConnection, rateLimits), reserveProviderRequest, config.APIFY_MAX_CHARGE_USD,
+      { serpapi: config.SERPAPI_ESTIMATED_REQUEST_USD, adzuna: config.ADZUNA_ESTIMATED_REQUEST_USD }),
     capabilities,
   };
 }

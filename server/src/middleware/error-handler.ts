@@ -17,7 +17,7 @@ export const errorHandler: ErrorRequestHandler = (error, request, response, _nex
   }
   const appError = error instanceof AppError ? error : null;
   if (!appError) {
-    console.error(JSON.stringify({ event: "unhandled_error", requestId: response.locals.requestId, message: error instanceof Error ? error.message : "Unknown error" }));
+    console.error(JSON.stringify({ event: "unhandled_error", requestId: response.locals.requestId, errorType: error instanceof Error ? error.name : "UnknownError" }));
   }
   response.status(appError?.statusCode ?? 500).json({
     success: false,

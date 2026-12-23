@@ -1,3 +1,4 @@
+import { isolatedTestDatabase } from "../test-support/isolated-databases.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -7,8 +8,7 @@ vi.mock("./resume-discovery-service.js", () => ({
   ResumeDiscoveryService: class { startForUser = mocks.start; },
 }));
 
-const isolated = Boolean(process.env.TEST_DATABASE_URL && process.env.TEST_DATABASE_URL === process.env.DATABASE_URL
-  && new URL(process.env.TEST_DATABASE_URL).pathname.startsWith("/rolescout_verify_"));
+const isolated = Boolean(isolatedTestDatabase());
 
 describe.runIf(isolated)("discovery schedules on isolated PostgreSQL", () => {
   let service: import("./discovery-schedule-service.js").DiscoveryScheduleService;
@@ -57,3 +57,5 @@ describe.runIf(isolated)("discovery schedules on isolated PostgreSQL", () => {
     expect((await service.get(users[0]))?.lastStatus).toBe("DISCOVERY_FAILED");
   });
 });
+
+vi.mock("./discovery-control.js", () => ({ requireDiscoveryEnabled: async () => undefined, isDiscoveryEnabled: async () => true }));

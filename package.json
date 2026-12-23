@@ -11,5 +11,8 @@
     "build": "npm run build --workspace server && npm run build --workspace client",
     "test": "npm test --workspace server && npm test --workspace client",
     "openapi:validate": "node scripts/validate-openapi.mjs"
+  },
+  "overrides": {
+    "semver@^7": "7.8.6"
   }
 }

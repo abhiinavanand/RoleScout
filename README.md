@@ -214,15 +214,25 @@ cd server && npx prisma validate --schema prisma/schema.prisma
 cd .. && npm run openapi:validate
 ```
 
-The server suite covers deterministic matching, normalization, provider failures, queue payloads, authentication/session revocation, repository ownership, analytics, recommendations, and a critical job-discovery workflow integration boundary. Provider tests mock `fetch`; no test requires a live SerpAPI key. The PostgreSQL search concurrency, deletion, ownership, and pagination tests run only when `TEST_DATABASE_URL` is set. Create a separate empty test database, apply migrations to it, then run:
+The server suite covers matching, normalization, provider failures, authentication, ownership, scheduling and notifications. Provider tests mock `fetch`. PostgreSQL and Redis integration tests run only when their test URLs are set. Create a disposable local database named with the `rolescout_verify_` prefix and a dedicated local Redis instance, then run:
 
 ```bash
-export TEST_DATABASE_URL='postgresql://test-user@localhost:5432/rolescout_test'
-DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy --schema server/prisma/schema.prisma
-DATABASE_URL="$TEST_DATABASE_URL" npm test
+export DATABASE_URL='postgresql://test-user@localhost:5432/rolescout_verify_local'
+export TEST_DATABASE_URL="$DATABASE_URL"
+export REDIS_URL='redis://127.0.0.1:16379'
+export TEST_REDIS_URL="$REDIS_URL"
+export AUTH_SECRET='local-test-only-secret-at-least-32-characters'
+export CLIENT_URL='http://localhost:5173'
+export NODE_ENV=test
+export RESUME_AI_PROVIDER=none
+export AI_JOB_ANALYSIS_ENABLED=false
+export JOB_SEARCH_API_KEY='' APIFY_API_TOKEN='' ADZUNA_APP_ID='' ADZUNA_APP_KEY=''
+export OPENAI_API_KEY='' GEMINI_API_KEY='' JOB_COMPANY_BOARDS='[]'
+npx prisma migrate deploy --schema server/prisma/schema.prisma
+npm test
 ```
 
-Use a dedicated test database URL; the integration tests create and remove their own fixtures. They do not enqueue jobs or call SerpAPI.
+The test URLs must match the runtime URLs. Never point them at development or production services. CI provisions and discards its own services. See the [production readiness audit](./docs/production-readiness.md) for release blockers and spending limits.
 
 ## API documentation
 
@@ -263,7 +273,9 @@ The local Docker Compose file provisions development dependencies, but live depl
 
 ## Production hardening
 
-Production configuration is validated at startup. Use a generated `AUTH_SECRET`, set `NODE_ENV=production`, configure `TRUST_PROXY` only for the number of trusted reverse-proxy hops, and keep `RESUME_STORAGE_PATH` on private durable storage. The API disables the Express signature header, uses Helmet and strict CORS, applies JSON/file limits, and rate-limits API and authentication requests. For horizontally scaled deployments, replace the default process-local limiter store with a shared store at the infrastructure layer.
+Production configuration is validated at startup. Use a generated `AUTH_SECRET`, set `NODE_ENV=production`, configure `TRUST_PROXY` only for the number of trusted reverse-proxy hops, and keep `RESUME_STORAGE_PATH` on private durable storage. The API uses Helmet, strict CORS, request limits and shared Redis rate counters in production.
+
+Discovery is disabled by default. Both `DISCOVERY_ENABLED` and the database policy must permit execution. Global and account UTC request and estimated-spend limits apply to every search. Paid sources require configured pricing and budgets. See the [production audit](docs/production-readiness.md) and [release checklist](docs/production-deployment.md) before enabling them.
 
 `AUTH_RATE_LIMIT_MAX_REQUESTS` limits failed password logins per IP within `RATE_LIMIT_WINDOW_MS`; successful logins do not consume that allowance. Registration and Google authorization starts have separate per-IP limits. Session checks, OAuth callbacks, and Google configuration checks use only the general API limit. A limited request returns HTTP 429 with `Retry-After`, which the login form displays as a countdown.
 

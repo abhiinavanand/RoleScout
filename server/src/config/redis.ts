@@ -3,8 +3,8 @@ import { env } from "./env.js";
 
 export const redisClient = createClient({ url: env.REDIS_URL });
 
-redisClient.on("error", (error) => {
-  console.error(JSON.stringify({ event: "redis_error", message: error.message }));
+redisClient.on("error", () => {
+  console.error(JSON.stringify({ event: "redis_error" }));
 });
 
 export async function connectRedis(): Promise<void> {

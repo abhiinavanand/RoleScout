@@ -8,8 +8,10 @@ import { UnrecoverableError } from "bullmq";
 import { AppError } from "../utils/errors.js";
 import { ProviderSearchError } from "../providers/job-search/job-search-orchestrator.js";
 import { incrementMetric } from "../observability/metrics.js";
+import { requireDiscoveryEnabled } from "../services/discovery-control.js";
 
 export async function processJobDiscovery(job: Job<JobDiscoveryPayload>): Promise<void> {
+  await requireDiscoveryEnabled();
   const payload = jobDiscoveryPayloadSchema.parse(job.data);
   incrementMetric("rolescout_job_search_attempts_total", { job_type: "job_discovery" });
   console.info(JSON.stringify({ event: "job_search_started", searchId: payload.searchId, queueWaitMs: job.processedOn ? job.processedOn - job.timestamp : null }));

@@ -1,7 +1,14 @@
 import { rateLimit } from "express-rate-limit";
 import { env } from "../config/env.js";
+import { RedisRateLimitStore } from "./redis-rate-limit-store.js";
+
+function sharedStore(scope: string) {
+  return env.NODE_ENV === "production" ? new RedisRateLimitStore(scope) : undefined;
+}
 
 export const apiRateLimit = rateLimit({
+  store: sharedStore("api"),
+  passOnStoreError: false,
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   limit: env.RATE_LIMIT_MAX_REQUESTS,
   standardHeaders: "draft-8",
@@ -10,6 +17,8 @@ export const apiRateLimit = rateLimit({
 });
 
 export const loginRateLimit = rateLimit({
+  store: sharedStore("login"),
+  passOnStoreError: false,
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   limit: env.AUTH_RATE_LIMIT_MAX_REQUESTS,
   standardHeaders: "draft-8",
@@ -19,6 +28,8 @@ export const loginRateLimit = rateLimit({
 });
 
 export const registrationRateLimit = rateLimit({
+  store: sharedStore("registration"),
+  passOnStoreError: false,
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   limit: env.AUTH_RATE_LIMIT_MAX_REQUESTS,
   standardHeaders: "draft-8",
@@ -27,6 +38,8 @@ export const registrationRateLimit = rateLimit({
 });
 
 export const oauthStartRateLimit = rateLimit({
+  store: sharedStore("oauth"),
+  passOnStoreError: false,
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   limit: env.AUTH_RATE_LIMIT_MAX_REQUESTS,
   standardHeaders: "draft-8",

@@ -10,10 +10,11 @@ import { randomUUID } from "node:crypto";
 import { AppError } from "../utils/errors.js";
 import { resolveSearchLocation } from "./resolve-search-location.js";
 import { filterSearchJobs } from "./search-result-filter.js";
+import { isDiscoveryEnabled, requireDiscoveryEnabled } from "./discovery-control.js";
 
 type JobSearchRepository = {
   createSearch: (userId: string, query: string, location: string | undefined, filters: Prisma.InputJsonValue, idempotencyKey?: string) => Promise<{ id: string; processingStatus: string }>;
-  findSearchById: (id: string) => Promise<{ id: string; query: string; location: string | null; filters: Prisma.JsonValue; processingStatus: string; processingLeaseExpiresAt?: Date | null; providerExecutions?: Prisma.JsonValue | null } | null>;
+  findSearchById: (id: string) => Promise<{ id: string; userId?: string; query: string; location: string | null; filters: Prisma.JsonValue; processingStatus: string; processingLeaseExpiresAt?: Date | null; providerExecutions?: Prisma.JsonValue | null } | null>;
   claimSearch: (id: string, attemptId: string) => Promise<boolean>;
   renewSearchClaim?: (id: string, attemptId: string) => Promise<boolean>;
   markSearchFailedIfClaimed: (id: string, attemptId: string, errorCode: string, executions?: ProviderExecution[]) => Promise<boolean>;
@@ -39,12 +40,14 @@ export class JobSearchService {
   }
 
   async createPendingSearch(userId: string, input: JobSearchParams, idempotencyKey?: string) {
+    await requireDiscoveryEnabled();
     const plannedSearch = await resolveSearchLocation(userId, planJobSearch(jobSearchSchema.parse(input)));
     const filters: Prisma.InputJsonValue = toStoredSearchFilters(plannedSearch);
     return this.repository.createSearch(userId, plannedSearch.query, plannedSearch.location || undefined, filters, idempotencyKey);
   }
 
   async process(searchId: string, finalAttempt = true): Promise<{ jobs: Array<{ id: string; title: string; jobUrl: string }>; page: number; limit: number; hasNextPage: boolean }> {
+    await requireDiscoveryEnabled();
     const attemptId = randomUUID();
     const claimed = await this.waitForClaim(searchId, attemptId);
     if (!claimed) return this.terminalSearch(searchId);
@@ -55,6 +58,11 @@ export class JobSearchService {
       if (renewalPending || !this.repository.renewSearchClaim) return;
       renewalPending = true;
       try {
+        if (!await isDiscoveryEnabled()) {
+          leaseFailure = new Error("Job discovery is paused.");
+          controller.abort();
+          return;
+        }
         if (!await this.repository.renewSearchClaim(searchId, attemptId)) {
           leaseFailure = new Error("Search processing claim was lost.");
           controller.abort();
@@ -88,12 +96,14 @@ export class JobSearchService {
         return next;
       };
       const providerResult = await this.provider.searchJobs(plannedSearch, progressive ? {
+        quotaContext: search.userId ? { userId: search.userId, searchId } : undefined,
         signal: controller.signal,
         previousExecutions: parseProviderExecutions(search.providerExecutions),
         onProviderStarted: async (execution) => {
           if (!await serializePublication(() => this.repository.recordProviderStarted!(searchId, attemptId, execution))) throw new Error("Search processing claim was lost.");
         },
         onProviderOutcome: async (execution, providerJobs) => {
+          await requireDiscoveryEnabled();
           const normalizationStarted = Date.now();
           const { jobs: matchingJobs, counts } = filterSearchJobs(providerJobs, plannedSearch, this.provider.source);
           const normalizationMs = Date.now() - normalizationStarted;
@@ -114,7 +124,8 @@ export class JobSearchService {
           if (added === null) throw new Error("Search processing claim was lost.");
           console.info(JSON.stringify({ event: "job_search_provider_published", searchId, provider: execution.provider, status: execution.status, ...counts, alreadyAssociated: matchingJobs.length - added, uniqueAdded: added, providerMs: execution.durationMs, normalizationMs, persistenceMs: Date.now() - persistenceStarted }));
         },
-      } : { signal: controller.signal });
+      } : { signal: controller.signal, quotaContext: search.userId ? { userId: search.userId, searchId } : undefined });
+      await requireDiscoveryEnabled();
       if (leaseFailure) throw leaseFailure;
       if (progressive) {
         const finalExecutions = (providerResult.executions ?? []).map((execution) => enrichedExecutions.get(execution.provider) ?? execution);
@@ -129,6 +140,10 @@ export class JobSearchService {
     } catch (error) {
       const current = await this.repository.findSearchById(searchId);
       if (current?.processingStatus === "CANCELLED") return this.terminalSearch(searchId);
+      if (!await isDiscoveryEnabled()) {
+        await this.repository.releaseSearchClaim(searchId, attemptId);
+        throw new AppError(503, "DISCOVERY_DISABLED", "Job discovery is currently paused.");
+      }
       const permanent = (error instanceof AppError && [400, 401, 403, 404].includes(error.statusCode)) ||
         (error instanceof ProviderSearchError && error.nonRetryable);
       const executions = error instanceof ProviderSearchError ? error.executions : undefined;

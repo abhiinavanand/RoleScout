@@ -11,6 +11,7 @@ import { MatchingService } from "../modules/matching/matching.service.js";
 import { ResumeRepository } from "../repositories/resume-repository.js";
 import { parseHistoricalSearchFilters } from "../services/search-filters.js";
 import { ApplicationMaterialsService } from "../services/application-materials-service.js";
+import { requireDiscoveryEnabled } from "../services/discovery-control.js";
 
 const repository = new JobRepository(prisma);
 const providerRegistry = createJobProviderRegistry();
@@ -31,6 +32,7 @@ function publicJob(job: {
 export const searchJobs: RequestHandler = async (request, response, next) => {
   try {
     if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
+    await requireDiscoveryEnabled();
     const input = jobSearchSchema.parse(request.body);
     if (input.providers?.some((provider) => !providerRegistry.capabilities.some((capability) => capability.provider === provider && capability.configured))) {
       throw new AppError(400, "UNKNOWN_JOB_PROVIDER", "A selected job provider is not configured.");

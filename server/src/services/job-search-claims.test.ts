@@ -110,3 +110,6 @@ describe("search attempt ownership", () => {
     expect(state.jobs.map((job) => job.id)).toEqual(["new"]);
   });
 });
+
+
+vi.mock("./discovery-control.js", () => ({ requireDiscoveryEnabled: async () => undefined, isDiscoveryEnabled: async () => true }));

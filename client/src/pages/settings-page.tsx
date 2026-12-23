@@ -6,6 +6,7 @@ import * as settingsApi from "../api/settings";
 import * as googleApi from "../api/google";
 import { accentChoices, appearanceModes, applyAppearancePreferences, getAppearancePreferences } from "../features/appearance/appearance";
 import { ScheduleSettings } from "../features/discovery/schedule-settings";
+import { DiscoveryUsage } from "../features/discovery/discovery-usage";
 import { NotificationSettings } from "../features/notifications/notification-settings";
 
 export function SettingsPage() {
@@ -55,6 +56,7 @@ export function SettingsPage() {
         <span className={provider.configured ? "status-completed" : "muted"}>{provider.status === "ready" ? "Configured" : provider.status === "invalid_configuration" ? "Invalid configuration" : "Not configured"}</span>
       </div>)}
       <p className="muted">Configured means ready to attempt a search; live provider behavior has not been verified here.</p>
+      {integrations.data?.discovery && <DiscoveryUsage usage={integrations.data.discovery} />}
     </section>
     <section className="settings-section"><h2>AI analysis</h2>
       {integrations.isLoading && <p className="muted">Checking AI configuration…</p>}

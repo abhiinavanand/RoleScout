@@ -1,3 +1,4 @@
+import { isolatedTestDatabase } from "../test-support/isolated-databases.js";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ import type { NormalizedJob } from "../types/jobs.js";
 import { AUTH_COOKIE_NAME, AuthService } from "../services/auth-service.js";
 import { UserRepository } from "./user-repository.js";
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const testDatabaseUrl = isolatedTestDatabase();
 const database = testDatabaseUrl ? new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } }) : null;
 const repository = database ? new JobRepository(database) : null;
 const testRunId = randomUUID();
@@ -459,3 +460,6 @@ describe.runIf(Boolean(testDatabaseUrl))("isolated PostgreSQL search processing"
     expect(await database.job.count({ where: { externalId: `${testRunId}-deleted-mid-process` } })).toBe(0);
   });
 });
+
+
+vi.mock("../services/discovery-control.js", () => ({ requireDiscoveryEnabled: async () => undefined, isDiscoveryEnabled: async () => true }));

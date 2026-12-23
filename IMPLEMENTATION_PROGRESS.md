@@ -155,3 +155,21 @@ Backed up the local database to `.local/backups/rolescout-pre-notifications-2026
 Running-app checks verified notification creation, unread counts, dismissal, preferences, links, account isolation and daily/weekly previews. Two worker restarts preserved notifications without duplicates. Disposable accounts and their test job were removed. Browser testing found an existing empty-profile preference crash in discovery settings, fixed with a regression test. All 24 frontend tests, lint, builds and diff checks passed.
 
 API and worker are running with AI and provider credentials disabled in their process environments. Discovery remains globally paused with the original queued search unchanged. Recovery now skips the paused queue. Email delivery remains disabled. API readiness and frontend returned HTTP 200. No paid requests, emails, commits or pushes occurred.
+
+## Production readiness audit
+
+CI now provisions isolated PostgreSQL and Redis, validates and deploys migrations to the test database, runs both test suites, lint, builds and OpenAPI validation, and builds both Docker images with a Prisma initialization smoke test. Integration tests reject nonlocal or mismatched database URLs. Docker context now excludes local backups, credentials and datasets. Images use Node 24 and the API image copies its generated Prisma client.
+
+Local isolated verification passed with 243 backend and 24 frontend tests. Lint, builds, Prisma validation and migrations, OpenAPI and Compose configuration passed. Clean checkout installation and Prisma generation passed. A simulated image runtime initialized Prisma successfully. Docker image builds could not be run locally without a daemon; CI execution remains unverified.
+
+The spending and deployment audit is in [docs/production-readiness.md](docs/production-readiness.md). Global job spending limits, durable kill switches, TLS routing, private shared storage, release migrations, monitoring and platform verification remain release blockers. Development data and the paused discovery queue were untouched. No providers, emails or deployment were activated.
+
+The registry audit additionally reported 15 dependency findings, including one critical and nine high severity findings. Dependency remediation and exposure review remain open.
+
+## Production readiness checkpoint — 2026-12-23
+
+The authoritative backlog is [ROADMAP.md](ROADMAP.md). M4 adds durable global/account request and estimated-spend reservations, default-deny discovery policy and account usage display. M5 fixes callback logging, shared production rate limits, origin validation and dependency findings where compatible. Independent reviews resolved cancellation, slot and rate-limit races. Targeted isolated tests, builds and lint passed. Four high Prisma CLI-chain and three moderate BullMQ-chain advisories remain for risk assessment. No development migration or paid request was made. Combined regression and M6 review remain pending.
+
+Final local production-readiness verification passed 264 backend and 25 frontend tests against fresh isolated PostgreSQL/Redis, all migrations on the disposable database, Prisma validation/generation, lint, builds, OpenAPI (56 paths) and diff checks. A clean runtime install passed SQL, PDF/DOCX and Redis queue smoke checks after removing the optional Prisma CLI. Independent reviews passed after race and logging fixes. Nginx syntax and Compose configuration passed. Docker image builds and hosted CI remain unverified because the local daemon is unavailable and changes are unpushed. The lockfile retains four high build-tool and three moderate dependency advisories; see the audit for exposure and risk acceptance. No development migrations, live requests, email, commit, push or deployment occurred. Next task and approval gates are in [ROADMAP.md](ROADMAP.md).
+
+Hosted CI passed on a9c1588, including Docker builds and runtime smoke. Fixed Vitest source-only discovery and patched semver. Audit remains 4 high build-tool and 2 moderate BullMQ/cron-parser findings. Native production smoke passed. Hosting, bounded live verification and beta remain blocked on concrete configuration and consent. See ROADMAP.md.

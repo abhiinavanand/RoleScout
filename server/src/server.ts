@@ -25,8 +25,8 @@ async function shutdown(signal: string): Promise<void> {
     await prisma.$disconnect();
     console.info(JSON.stringify({ event: "server_shutdown_complete", signal }));
     process.exit(0);
-  } catch (error) {
-    console.error(JSON.stringify({ event: "server_shutdown_failed", signal, message: error instanceof Error ? error.message : "unknown_error" }));
+  } catch {
+    console.error(JSON.stringify({ event: "server_shutdown_failed", signal }));
     process.exit(1);
   }
 }

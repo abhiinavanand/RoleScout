@@ -388,3 +388,19 @@ model NotificationJobDiscovery {
   @@id([userId, jobId])
   @@index([userId, searchId])
 }
+
+model ProviderDailyUsage {
+  day String
+  scope String
+  subject String
+  requests BigInt @default(0)
+  reservedMicrousd BigInt @default(0)
+  totalReservedMicrousd BigInt @default(0)
+  @@id([day, scope, subject])
+}
+
+model DiscoveryPolicy {
+  id        String   @id
+  enabled   Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}

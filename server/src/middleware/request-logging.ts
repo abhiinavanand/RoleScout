@@ -7,7 +7,8 @@ export const requestLoggingMiddleware: RequestHandler = (request, response, next
       event: "http_request",
       requestId: response.locals.requestId,
       method: request.method,
-      path: request.originalUrl,
+      // OAuth callbacks and search queries can contain sensitive query parameters.
+      path: request.path,
       statusCode: response.statusCode,
       durationMs: Date.now() - startedAt,
     }));

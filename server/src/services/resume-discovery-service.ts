@@ -11,6 +11,7 @@ import { planResumeSearch, planResumeSearches, suggestedSearchRoles } from "./re
 import { resumeFactsSchema } from "./resume-facts.js";
 import { resolveSearchLocation } from "./resolve-search-location.js";
 import type { CandidateProfileData } from "../types/profile.js";
+import { isDiscoveryEnabled, requireDiscoveryEnabled } from "./discovery-control.js";
 
 type SearchStore = Pick<JobRepository, "createProfileSearch" | "createResumeSearch" | "createResumeLocationSearch">;
 type ProfileStore = Pick<ResumeRepository, "getProfile" | "getLatestSuccessfulAnalysis">;
@@ -42,6 +43,7 @@ export class ResumeDiscoveryService {
   }
 
   async startForUser(userId: string, preferences?: Pick<CandidateProfileData["preferences"], "targetRoles" | "locations" | "experienceLevels">, onSearch?: (id: string) => Promise<void>): Promise<JobSearch> {
+    await requireDiscoveryEnabled();
     const { profile, suggestions } = await this.planningData(userId);
     if (!profile) throw new AppError(422, "PROFILE_INCOMPLETE", "Add a target role to your profile before discovering jobs.");
     const levelPlans = preferences?.experienceLevels.map((level) => planResumeSearches({
@@ -70,6 +72,7 @@ export class ResumeDiscoveryService {
   }
 
   async startForResume(userId: string, resumeId: string): Promise<JobSearch | null> {
+    if (!await isDiscoveryEnabled()) return null;
     const { profile, suggestions } = await this.planningData(userId);
     const plans = profile ? planResumeSearches(profile, suggestions).filter((plan) => profile.preferences.targetRoles.length > 0
       || (!/^Junior\b/i.test(plan.query) && !/\bIntern$/i.test(plan.query))) : [];
