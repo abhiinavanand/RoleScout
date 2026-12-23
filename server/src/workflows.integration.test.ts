@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { JobSearchService } from "./services/job-search-service.js";
 import type { JobSearchProvider } from "./providers/job-search/job-search-provider.js";
 
@@ -48,3 +48,6 @@ describe("critical workflow integration boundaries", () => {
     expect(result.jobs[0].title).toBe("Backend Developer");
   });
 });
+
+
+vi.mock("./services/discovery-control.js", () => ({ requireDiscoveryEnabled: async () => undefined, isDiscoveryEnabled: async () => true }));

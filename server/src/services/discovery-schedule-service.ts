@@ -5,6 +5,7 @@ import { prisma } from "../config/database.js";
 import { jobDiscoveryQueue } from "../queues/queue-config.js";
 import { ResumeDiscoveryService } from "./resume-discovery-service.js";
 import { AppError } from "../utils/errors.js";
+import { isDiscoveryEnabled, requireDiscoveryEnabled } from "./discovery-control.js";
 
 export const schedulePreferencesSchema = z.object({
   targetRoles: z.array(z.string().trim().min(1).max(100)).min(1).max(3),
@@ -42,7 +43,7 @@ export class DiscoveryScheduleService {
     }) : 0;
     const { attemptId: _attempt, leaseExpiresAt: _lease, ...publicSchedule } = schedule;
     return { ...publicSchedule, newJobs, searchStatuses: searches.map((search) => search.processingStatus),
-      discoveryPaused: await jobDiscoveryQueue.isPaused() };
+      discoveryPaused: !await isDiscoveryEnabled() || await jobDiscoveryQueue.isPaused() };
   }
 
   async save(userId: string, input: ScheduleInput) {
@@ -70,6 +71,8 @@ export class DiscoveryScheduleService {
   }
 
   async run(userId: string, scheduledAt?: Date): Promise<void> {
+    if (scheduledAt && !await isDiscoveryEnabled()) return;
+    await requireDiscoveryEnabled();
     if (await jobDiscoveryQueue.isPaused()) {
       if (scheduledAt) return;
       throw new AppError(409, "DISCOVERY_PAUSED", "Discovery processing is paused. Try again when it is available.");
@@ -122,6 +125,7 @@ export class DiscoveryScheduleService {
   }
 
   async tick(): Promise<void> {
+    if (!await isDiscoveryEnabled()) return;
     await prisma.discoveryRun.updateMany({ where: { state: "starting", startedAt: { lt: new Date(Date.now() - 600_000) } },
       data: { state: "interrupted" } });
     await prisma.discoverySchedule.updateMany({

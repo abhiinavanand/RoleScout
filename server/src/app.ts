@@ -11,6 +11,7 @@ import { locationRoutes } from "./routes/location-routes.js";
 import { settingsRoutes } from "./routes/settings-routes.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { requestLoggingMiddleware } from "./middleware/request-logging.js";
+import { requireRequestOrigin } from "./middleware/request-origin.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { profileRoutes, resumeRoutes } from "./routes/resume-routes.js";
 import { jobRoutes, searchRoutes } from "./routes/job-routes.js";
@@ -42,6 +43,7 @@ app.use((request, response, next) => {
   next();
 });
 app.use(requestLoggingMiddleware);
+app.use("/api/v1", requireRequestOrigin);
 app.use("/api/v1/health", healthRoutes);
 app.get("/api/v1/metrics", getMetrics);
 app.use("/api/v1", apiRateLimit);

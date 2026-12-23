@@ -1,9 +1,10 @@
+import { isolatedTestDatabase } from "../test-support/isolated-databases.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { EmailApplicationRepository } from "./email-application-repository.js";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = isolatedTestDatabase();
 const database = databaseUrl ? new PrismaClient({ datasources: { db: { url: databaseUrl } } }) : null;
 
 (database ? describe : describe.skip)("email application database claims", () => {

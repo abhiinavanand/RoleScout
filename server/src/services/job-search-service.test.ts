@@ -117,3 +117,6 @@ describe("search session persistence", () => {
     expect(associatedJobs.map((job) => job.externalId)).toEqual(expectedIds);
   });
 });
+
+
+vi.mock("./discovery-control.js", () => ({ requireDiscoveryEnabled: async () => undefined, isDiscoveryEnabled: async () => true }));

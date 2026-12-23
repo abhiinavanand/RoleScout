@@ -2,6 +2,8 @@ import type { JobSearchParams, ProviderExecution, ProviderJob, ProviderSearchRes
 import { AppError } from "../../utils/errors.js";
 import type { JobSearchProvider } from "./job-search-provider.js";
 import type { ProviderRateLimiter } from "./provider-rate-limiter.js";
+import type { ProviderQuotaContext } from "../../services/provider-quota-service.js";
+import { requireDiscoveryEnabled } from "../../services/discovery-control.js";
 
 type OrchestratorOptions = {
   maxConcurrentProviders: number;
@@ -9,6 +11,23 @@ type OrchestratorOptions = {
   requestTimeoutMs: number;
   retryCount: number;
 };
+
+type ProviderUnitCosts = { serpapi: number; adzuna: number };
+
+function requestCost(source: string, target: URL, method: string | undefined, apifyCap: number, costs?: ProviderUnitCosts) {
+  if (/^(greenhouse|lever|ashby):[a-zA-Z0-9_-]+$/.test(source)) return { total: 0, apify: 0 };
+  if (source === "apify-linkedin") {
+    const start = method === "POST" && target.origin === "https://api.apify.com" && /^\/v2\/actors\/[^/]+\/runs$/.test(target.pathname);
+    const read = (!method || method === "GET") && target.origin === "https://api.apify.com"
+      && (/^\/v2\/actor-runs\/[a-zA-Z0-9_-]+$/.test(target.pathname) || /^\/v2\/datasets\/[a-zA-Z0-9_-]+\/items$/.test(target.pathname));
+    if (!start && !read) throw new AppError(503, "PROVIDER_PRICING_UNAVAILABLE", "Provider pricing is not configured.");
+    if (start && (!Number.isFinite(apifyCap) || apifyCap <= 0)) throw new AppError(503, "PROVIDER_PRICING_UNAVAILABLE", "Provider pricing is not configured.");
+    return { total: start ? apifyCap : 0, apify: start ? apifyCap : 0 };
+  }
+  const cost = source === "serpapi-google-jobs" ? costs?.serpapi : source === "adzuna" ? costs?.adzuna : undefined;
+  if (!cost || !Number.isFinite(cost) || cost < 0) throw new AppError(503, "PROVIDER_PRICING_UNAVAILABLE", "Provider pricing is not configured.");
+  return { total: cost, apify: 0 };
+}
 
 const defaults: OrchestratorOptions = {
   maxConcurrentProviders: 2,
@@ -28,7 +47,7 @@ function errorCode(error: unknown): string {
 }
 
 function shouldRetry(error: unknown): boolean {
-  if (error instanceof AppError && error.code === "PROVIDER_BUDGET_EXCEEDED") return false;
+  if (error instanceof AppError && ["PROVIDER_BUDGET_EXCEEDED", "PROVIDER_DAILY_QUOTA_EXCEEDED", "PROVIDER_QUOTA_UNAVAILABLE", "PROVIDER_PRICING_UNAVAILABLE", "DISCOVERY_DISABLED", "DISCOVERY_POLICY_UNAVAILABLE"].includes(error.code)) return false;
   return !(error instanceof AppError) || error.statusCode === 429 || error.statusCode >= 500;
 }
 
@@ -55,6 +74,9 @@ export class JobSearchOrchestrator implements JobSearchProvider {
     private readonly providers: readonly JobSearchProvider[],
     private readonly settings: OrchestratorOptions = defaults,
     private readonly rateLimiter?: ProviderRateLimiter,
+    private readonly reserveQuota?: (context: ProviderQuotaContext, chargeUsd: number, apifyChargeUsd: number) => Promise<void>,
+    private readonly apifyChargeUsd = 0,
+    private readonly unitCosts?: ProviderUnitCosts,
   ) {
     if (settings.maxConcurrentProviders < 1 || settings.maxProviderRequests < 1 || settings.requestTimeoutMs < 1 || settings.retryCount < 0) {
       throw new Error("Invalid provider orchestration limits.");
@@ -62,6 +84,7 @@ export class JobSearchOrchestrator implements JobSearchProvider {
   }
 
   async searchJobs(params: JobSearchParams, options: {
+    quotaContext?: ProviderQuotaContext;
     signal?: AbortSignal;
     previousExecutions?: ProviderExecution[];
     onProviderStarted?: (execution: ProviderExecution) => Promise<void>;
@@ -101,14 +124,35 @@ export class JobSearchOrchestrator implements JobSearchProvider {
           if (options.signal?.aborted) throw new AppError(499, "SEARCH_CANCELLED", "Search was cancelled.");
           const request = async (url: string, init: RequestInit = {}) => {
             const signal = init.signal ?? options.signal;
+            const target = new URL(url);
+            // Aborting an existing actor run must remain possible after cancellation
+            // or quota exhaustion. This endpoint cannot start a new paid run.
+            const isCleanup = provider.source === "apify-linkedin" && init.method === "POST"
+              && target.origin === "https://api.apify.com" && /^\/v2\/actor-runs\/[a-zA-Z0-9_-]+\/abort$/.test(target.pathname);
+            if (isCleanup) {
+              httpRequests += 1;
+              return fetch(url, { ...init, signal });
+            }
+            await requireDiscoveryEnabled();
             await this.rateLimiter?.acquire(provider.source, signal ?? undefined);
             if (signal?.aborted) throw new AppError(499, "SEARCH_CANCELLED", "Search was cancelled.");
             if (requestsUsed >= this.settings.maxProviderRequests) {
               throw new AppError(429, "PROVIDER_BUDGET_EXCEEDED", "Job provider request budget was reached.");
             }
+            // Claim the shared slot before awaiting the durable reservation.
+            // Concurrent providers must not both observe the same remaining slot.
             requestsUsed += 1;
+            if (this.reserveQuota) {
+              if (!options.quotaContext) throw new AppError(503, "PROVIDER_QUOTA_UNAVAILABLE", "Provider quota cannot be verified.");
+              const cost = requestCost(provider.source, target, init.method, this.apifyChargeUsd, this.unitCosts);
+              await this.reserveQuota(options.quotaContext, cost.total, cost.apify);
+            }
+            await requireDiscoveryEnabled();
+            if (signal?.aborted) throw new AppError(499, "SEARCH_CANCELLED", "Search was cancelled.");
             httpRequests += 1;
             await options.onProviderStarted?.({ provider: provider.source, status: "RUNNING", resultCount: 0, durationMs: Date.now() - startedAt, attempts, httpRequests, startedAt: startedAtIso });
+            await requireDiscoveryEnabled();
+            if (signal?.aborted) throw new AppError(499, "SEARCH_CANCELLED", "Search was cancelled.");
             return fetch(url, { ...init, signal });
           };
           const providerParams = { ...params, targetResults: Math.ceil((params.targetResults ?? 100) / selected.length) };

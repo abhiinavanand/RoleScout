@@ -11,3 +11,6 @@ describe("recoverPendingSearches", () => {
     expect(enqueue).toHaveBeenNthCalledWith(3, { searchId: "manual_1" });
   });
 });
+
+
+vi.mock("./discovery-control.js", () => ({ requireDiscoveryEnabled: async () => undefined, isDiscoveryEnabled: async () => true }));

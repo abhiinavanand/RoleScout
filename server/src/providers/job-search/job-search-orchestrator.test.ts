@@ -1,18 +1,56 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { env } from "../../config/env.js";
+import { AppError } from "../../utils/errors.js";
 import type { JobSearchProvider } from "./job-search-provider.js";
 import { JobSearchOrchestrator } from "./job-search-orchestrator.js";
 import { SerpApiJobSearchProvider } from "./serpapi-provider.js";
 import { ApifyLinkedInJobSearchProvider } from "./apify-linkedin-provider.js";
 
+vi.mock("../../services/discovery-control.js", () => ({
+  requireDiscoveryEnabled: async () => {
+    if (!env.DISCOVERY_ENABLED) throw new AppError(503, "DISCOVERY_DISABLED", "Job discovery is currently paused.");
+  },
+}));
+
 const params = { query: "Engineer", location: "", page: 1, limit: 20 };
 const settings = { maxConcurrentProviders: 2, maxProviderRequests: 3, requestTimeoutMs: 100, retryCount: 0 };
-afterEach(() => vi.unstubAllGlobals());
+const originalDiscoveryEnabled = env.DISCOVERY_ENABLED;
+beforeEach(() => { env.DISCOVERY_ENABLED = true; });
+afterEach(() => { env.DISCOVERY_ENABLED = originalDiscoveryEnabled; vi.unstubAllGlobals(); });
 
 function provider(source: string, searchJobs: JobSearchProvider["searchJobs"]): JobSearchProvider {
   return { source, searchJobs };
 }
 
 describe("multi-provider search orchestration", () => {
+  it("never sends an HTTP request when discovery is disabled", async () => {
+    env.DISCOVERY_ENABLED = false;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const source = provider("test", async (_params, options) => {
+      await options?.request?.("https://example.com/jobs");
+      return { jobs: [], hasNextPage: false };
+    });
+    await expect(new JobSearchOrchestrator([source], settings).searchJobs(params)).rejects.toMatchObject({
+      executions: [{ errorCode: "DISCOVERY_DISABLED" }],
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the pause after recording the outgoing request", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const source = provider("test", async (_params, options) => {
+      await options?.request?.("https://example.com/jobs");
+      return { jobs: [], hasNextPage: false };
+    });
+    await expect(new JobSearchOrchestrator([source], settings).searchJobs(params, {
+      onProviderStarted: async (execution) => {
+        if (execution.httpRequests > 0) env.DISCOVERY_ENABLED = false;
+      },
+    })).rejects.toMatchObject({ executions: [{ errorCode: "DISCOVERY_DISABLED" }] });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it("publishes a fast provider before a slower provider finishes", async () => {
     let releaseSlow: (() => void) | undefined;
     const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
@@ -154,9 +192,67 @@ describe("multi-provider search orchestration", () => {
     const apify = new ApifyLinkedInJobSearchProvider("owner~actor", "test-token", '{"query":"{{query}}"}', {
       id: "id", title: "title", company: "company", url: "url",
     }, 0.25);
-    const result = await new JobSearchOrchestrator([apify], { ...settings, requestTimeoutMs: 1000 }).searchJobs(params);
+    const reserve = vi.fn().mockResolvedValue(undefined);
+    const context = { userId: "user", searchId: "search" };
+    const result = await new JobSearchOrchestrator([apify], { ...settings, requestTimeoutMs: 1000 }, undefined, reserve, 0.25)
+      .searchJobs(params, { quotaContext: context });
     expect(result.executions?.[0]).toMatchObject({ attempts: 1, httpRequests: 3, status: "COMPLETED" });
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(reserve.mock.calls).toEqual([[context, 0.25, 0.25], [context, 0, 0], [context, 0, 0]]);
+  });
+
+  it("does not send or retry when a reservation is denied", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const reserve = vi.fn().mockRejectedValue(new AppError(429, "PROVIDER_DAILY_QUOTA_EXCEEDED", "Quota reached."));
+    const source = provider("greenhouse:test", async (_params, options) => {
+      await options?.request?.("https://example.com/jobs");
+      return { jobs: [], hasNextPage: false };
+    });
+    await expect(new JobSearchOrchestrator([source], { ...settings, retryCount: 2 }, undefined, reserve)
+      .searchJobs(params, { quotaContext: { userId: "user", searchId: "search" } }))
+      .rejects.toMatchObject({ executions: [{ errorCode: "PROVIDER_DAILY_QUOTA_EXCEEDED", attempts: 1, httpRequests: 0 }] });
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks unpriced paid providers and reserves configured prices per request", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const source = provider("serpapi-google-jobs", async (_params, options) => {
+      await options?.request?.("https://serpapi.com/search");
+      return { jobs: [], hasNextPage: false };
+    });
+    const reserve = vi.fn().mockResolvedValue(undefined);
+    const context = { userId: "user", searchId: "search" };
+    await expect(new JobSearchOrchestrator([source], settings, undefined, reserve, 0.25, { serpapi: 0, adzuna: 0 })
+      .searchJobs(params, { quotaContext: context })).rejects.toMatchObject({ executions: [{ errorCode: "PROVIDER_PRICING_UNAVAILABLE" }] });
+    expect(fetchMock).not.toHaveBeenCalled();
+    await new JobSearchOrchestrator([source], settings, undefined, reserve, 0.25, { serpapi: 0.02, adzuna: 0 })
+      .searchJobs(params, { quotaContext: context });
+    expect(reserve).toHaveBeenCalledExactlyOnceWith(context, 0.02, 0);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("claims the shared search slot before awaiting concurrent reservations", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const reserve = vi.fn(async () => { await gate; });
+    const search = async (_params: typeof params, options?: Parameters<JobSearchProvider["searchJobs"]>[1]) => {
+      await options?.request?.("https://example.com/jobs");
+      return { jobs: [], hasNextPage: false };
+    };
+    const running = new JobSearchOrchestrator([provider("greenhouse:first", search), provider("greenhouse:second", search)],
+      { ...settings, maxProviderRequests: 1, requestTimeoutMs: 1000 }, undefined, reserve)
+      .searchJobs(params, { quotaContext: { userId: "user", searchId: "search" } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release?.();
+    const result = await running;
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result.executions?.map((execution) => execution.status)).toEqual(["COMPLETED", "FAILED"]);
   });
 
   it("maps the selected LinkedIn location and numeric depth into Actor input", async () => {

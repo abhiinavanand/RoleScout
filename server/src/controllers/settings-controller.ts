@@ -3,14 +3,16 @@ import { env } from "../config/env.js";
 import { getAiUsage } from "../services/ai-usage.js";
 import { AppError } from "../utils/errors.js";
 import { prisma } from "../config/database.js";
+import { getAccountProviderUsage } from "../services/provider-quota-service.js";
 
 export const getIntegrationStatus: RequestHandler = async (request, response, next) => {
   try {
     if (!request.user) throw new AppError(401, "UNAUTHENTICATED", "Authentication is required.");
     const provider = env.RESUME_AI_PROVIDER;
     const configured = provider !== "none" && Boolean(provider === "openai" ? env.OPENAI_API_KEY : env.GEMINI_API_KEY);
-    const [resumeUsage, jobUsage, applicationUsage, locationCount, account] = await Promise.all([getAiUsage("resume"), getAiUsage("job"), getAiUsage("application"), prisma.geoLocation.count(), prisma.user.findUnique({ where: { id: request.user.id }, select: { defaultCountryCode: true } })]);
+    const [resumeUsage, jobUsage, applicationUsage, locationCount, account, discoveryUsage] = await Promise.all([getAiUsage("resume"), getAiUsage("job"), getAiUsage("application"), prisma.geoLocation.count(), prisma.user.findUnique({ where: { id: request.user.id }, select: { defaultCountryCode: true } }), getAccountProviderUsage(request.user.id)]);
     response.json({ success: true, data: {
+      discovery: discoveryUsage,
       ai: {
         provider, configured, model: provider === "openai" ? env.OPENAI_MODEL : provider === "gemini" ? env.GEMINI_MODEL : null,
         missingConfiguration: configured || provider === "none" ? [] : [provider === "openai" ? "OPENAI_API_KEY" : "GEMINI_API_KEY"],

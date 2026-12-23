@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { isolatedTestDatabase } from "../test-support/isolated-databases.js";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { candidateProfileSchema } from "../types/profile.js";
 import { ResumeRepository } from "./resume-repository.js";
@@ -6,7 +7,7 @@ import { JobRepository } from "./job-repository.js";
 import { ResumeDiscoveryService } from "../services/resume-discovery-service.js";
 import { extractResumeFacts } from "../services/resume-facts.js";
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const testDatabaseUrl = isolatedTestDatabase();
 const database = testDatabaseUrl ? new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } }) : null;
 const suite = database ? describe : describe.skip;
 
@@ -114,3 +115,6 @@ suite("isolated PostgreSQL resume analysis", () => {
     }
   });
 });
+
+
+vi.mock("../services/discovery-control.js", () => ({ requireDiscoveryEnabled: async () => undefined, isDiscoveryEnabled: async () => true }));

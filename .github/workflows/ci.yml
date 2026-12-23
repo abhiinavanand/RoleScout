@@ -5,27 +5,63 @@ on:
     branches: ["main"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: rolescout
+          POSTGRES_PASSWORD: rolescout
+          POSTGRES_DB: rolescout_verify_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rolescout -d rolescout_verify_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://rolescout:rolescout@127.0.0.1:5432/rolescout_verify_ci
+      TEST_DATABASE_URL: postgresql://rolescout:rolescout@127.0.0.1:5432/rolescout_verify_ci
+      REDIS_URL: redis://127.0.0.1:6379
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+      AUTH_SECRET: ci-only-secret-that-is-long-enough-for-tests
+      CLIENT_URL: http://localhost:5173
+      RESUME_AI_PROVIDER: none
+      AI_JOB_ANALYSIS_ENABLED: "false"
+      AI_RESUME_DAILY_REQUEST_LIMIT: "0"
+      AI_JOB_DAILY_REQUEST_LIMIT: "0"
+      AI_APPLICATION_DAILY_REQUEST_LIMIT: "0"
+      JOB_COMPANY_BOARDS: "[]"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - run: npm ci
+      - run: npx prisma validate --schema server/prisma/schema.prisma
       - run: npm run prisma:generate --workspace server
-      - run: npm run build
+      # Only the disposable PostgreSQL service in this job is migrated.
+      - run: npx prisma migrate deploy --schema server/prisma/schema.prisma
       - run: npm run lint --workspace server
       - run: npm run lint --workspace client
-      - run: npm test --workspace server
-        env:
-          NODE_ENV: test
-          DATABASE_URL: postgresql://rolescout:rolescout@localhost:5432/rolescout
-          REDIS_URL: redis://localhost:6379
-          AUTH_SECRET: ci-only-secret-that-is-long-enough-for-tests
-          CLIENT_URL: http://localhost:5173
-      - run: npx prisma validate --schema server/prisma/schema.prisma
+      - run: npm run build
+      - run: npm test
       - run: npm run openapi:validate
-      - run: docker compose config
+      - run: docker compose config --quiet
+      - run: docker build -f server/Dockerfile -t rolescout-api:ci .
+      # The image connects only to the disposable CI PostgreSQL/Redis services.
+      - run: docker run --rm --network host -e NODE_ENV=test -e DATABASE_URL -e REDIS_URL -e AUTH_SECRET -e CLIENT_URL -e RESUME_AI_PROVIDER=none -e DISCOVERY_ENABLED=false --entrypoint node rolescout-api:ci scripts/smoke-runtime.mjs
+      - run: docker build -f client/Dockerfile -t rolescout-client:ci .

@@ -1,9 +1,10 @@
+import { isolatedTestRedis } from "../../test-support/isolated-databases.js";
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import { describe, expect, it } from "vitest";
 import { RedisProviderRateLimiter } from "./provider-rate-limiter.js";
 
-const testRedisUrl = process.env.TEST_REDIS_URL;
+const testRedisUrl = isolatedTestRedis();
 
 describe.runIf(Boolean(testRedisUrl))("isolated Redis provider spacing", () => {
   it("shares a provider slot across independent Redis clients", async () => {

@@ -1,8 +1,8 @@
+import { isolatedTestDatabase } from "../test-support/isolated-databases.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const isolated = Boolean(process.env.TEST_DATABASE_URL && process.env.TEST_DATABASE_URL === process.env.DATABASE_URL
-  && new URL(process.env.TEST_DATABASE_URL).pathname.startsWith("/rolescout_verify_"));
+const isolated = Boolean(isolatedTestDatabase());
 
 describe.runIf(isolated)("notifications on isolated PostgreSQL", () => {
   let db: typeof import("../config/database.js").prisma;
