@@ -37,6 +37,8 @@ The migration service uses the build stage containing Prisma CLI. The runtime AP
 3. If restoration is needed, obtain approval, restore the verified backup and matching private files into an isolated target, validate integrity and reconcile writes before switching traffic. Never overwrite live data as a routine rollback.
 4. Verify readiness, worker shutdown/restart, queue consistency, account isolation and alert delivery. Keep paid integrations disabled until separately authorized.
 
+See the [private beta runbook](private-beta-runbook.md) for health checks, monitoring and release acceptance.
+
 ## Open verification
 
 Image builds, TLS ingress, managed service restore, key rotation, worker monitoring and recovery must be exercised on the selected hosting platform. Configuration validation alone does not verify these operational controls.
