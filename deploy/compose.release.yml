@@ -1,0 +1,60 @@
+services:
+  api:
+    image: ${API_IMAGE:?}
+    env_file: ${ROLESCOUT_ENV_FILE:?}
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      RESUME_STORAGE_PATH: /app/storage/resumes
+      DISCOVERY_ENABLED: "false"
+      RESUME_AI_PROVIDER: none
+      AI_JOB_ANALYSIS_ENABLED: "false"
+      AI_RESUME_DAILY_REQUEST_LIMIT: "0"
+      AI_JOB_DAILY_REQUEST_LIMIT: "0"
+      AI_APPLICATION_DAILY_REQUEST_LIMIT: "0"
+    volumes:
+      - resume-storage:/app/storage/resumes
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+  worker:
+    image: ${API_IMAGE:?}
+    command: ["node", "server/dist/workers/worker-main.js"]
+    env_file: ${ROLESCOUT_ENV_FILE:?}
+    environment:
+      NODE_ENV: production
+      RESUME_STORAGE_PATH: /app/storage/resumes
+      DISCOVERY_ENABLED: "false"
+      RESUME_AI_PROVIDER: none
+      AI_JOB_ANALYSIS_ENABLED: "false"
+      AI_RESUME_DAILY_REQUEST_LIMIT: "0"
+      AI_JOB_DAILY_REQUEST_LIMIT: "0"
+      AI_APPLICATION_DAILY_REQUEST_LIMIT: "0"
+    volumes:
+      - resume-storage:/app/storage/resumes
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+  web:
+    image: ${WEB_IMAGE:?}
+    environment:
+      API_FORWARDED_PROTO: https
+    ports:
+      - "127.0.0.1:${ROLESCOUT_WEB_PORT:?}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+  migrate:
+    image: ${MIGRATION_IMAGE:?}
+    profiles: [release]
+    env_file: ${ROLESCOUT_ENV_FILE:?}
+    working_dir: /app
+    command: ["npx", "--no-install", "prisma", "migrate", "deploy", "--schema", "server/prisma/schema.prisma"]
+    restart: "no"
+volumes:
+  resume-storage:
