@@ -2,6 +2,10 @@
 
 This is a single-host Compose template, not a deployed or verified production environment. The development Compose file is not a production database configuration. Hosting, costs, migrations and deployment require approval.
 
+After CI passes on a push to `main`, the release workflow publishes API and web images to GHCR using the tested commit SHA as the tag. The workflow logs the resulting image digests. Use those digests for an immutable deployment and verify package access on the target host. GitHub Actions publishes artifacts only and does not start services or enable providers.
+
+The Compose commands below build locally. For a registry-based release, configure the API and worker services to use the same API image digest and the web service to use the web image digest. Run migrations from the matching reviewed build tooling in a controlled release job, since the runtime image omits Prisma CLI. Preserve the private environment file and storage configuration.
+
 ## Prerequisites
 
 - Provision private PostgreSQL and Redis with authenticated, encrypted connections, least-privilege access and tested off-host backups. Redis must support persistent BullMQ state without eviction. Isolate staging from production.
