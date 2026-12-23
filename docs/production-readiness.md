@@ -15,7 +15,7 @@ Discovery defaults to disabled. It requires both `DISCOVERY_ENABLED=true` and an
 
 ## Security and release blockers
 
-The fresh lockfile audit reported 0 critical, 4 high Prisma CLI-chain and 3 moderate BullMQ/semver-chain findings. The runtime image removes the optional Prisma CLI and its config dependencies after installation. The release image retains the CLI for trusted migrations. CI smoke checks exercise the generated client, SQL, PDF/DOCX imports and Redis queues. The Alpine image itself still needs hosted verification.
+The fresh lockfile audit reported 0 critical, 4 high Prisma CLI-chain and 2 moderate BullMQ/cron-parser-chain findings. The runtime image removes the optional Prisma CLI and its config dependencies after installation. The release image retains the CLI for trusted migrations. CI smoke checks exercise the generated client, SQL, PDF/DOCX imports and Redis queues. The Alpine image itself still needs hosted verification.
 
 The high findings remain in build/release tooling. Prisma's suggested fix is a major prerelease upgrade. The moderate findings include cron parsing and semver range parsing. RoleScout schedules use fixed intervals rather than user-supplied cron expressions, and the JWT library's semver checks use fixed ranges. Keep Redis private and review upstream fixes before release. No owner risk acceptance has been recorded.
 

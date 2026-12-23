@@ -14,10 +14,10 @@ Baseline 23 December 2026. This is the authoritative prioritized backlog for the
 | --- | --- |
 | M1 Core MVP and search consistency | Historically verified |
 | M2 Scheduling, notifications and UX | Historically verified |
-| M3 Production CI hardening | Local implementation; remote verification blocked pending approved push |
+| M3 Production CI hardening | Hosted CI passed on a9c1588 |
 | M4 Durable provider spending controls | Locally verified, live pricing and policy approval pending |
 | M5 Dependency and application security | Locally reviewed, residual tooling/dependency risks documented |
-| M6 Production infrastructure and release preparation | Template reviewed, hosting verification pending |
+| M6 Production infrastructure and release preparation | Docker builds and runtime smoke passed, hosting verification pending |
 | M7 Controlled live integration validation | Approval required |
 | M8 Staging and production deployment | Approval and hosting required |
 | M9 Private beta and release closure | Pending |
@@ -150,3 +150,10 @@ Advanced analytics, persisted/exportable tailored materials, optional digest del
 ## Definition of done
 
 Close M3–M9 only when their exit criteria are met or the owner explicitly accepts a narrowly scoped exception. A blocked approval is not completion. The private beta must have verified workflows, cost controls, monitoring and recovery. Do not expand optional scope indefinitely.
+
+### 2026-12-23 — hosted CI checkpoint
+
+- Published feature branch and opened [draft PR #2](https://github.com/abhiinavanand/RoleScout/pull/2). [CI passed](https://github.com/abhiinavanand/RoleScout/actions/runs/51218872815) at a9c1588, including isolated migrations, tests, builds, Docker images and SQL/PDF/DOCX/Redis runtime smoke.
+- Fixed Vitest discovery of compiled integration tests after builds. Updated semver to 7.8.6, reducing audit findings to 4 high Prisma build-tool and 2 moderate BullMQ/cron-parser findings. No critical findings. Residual risk acceptance remains open.
+- Native isolated production-mode smoke also passed API, worker and Nginx routing and metrics denial. Docker Desktop was not started because existing containers could start unexpectedly.
+- M7 needs bounded provider budgets, a dedicated test account and interactive OAuth consent. M8 needs an identified hosting target, DNS/TLS, private services and secrets. M9 needs an approved beta cohort and monitoring destination. No live calls or deployments were made.
