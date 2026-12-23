@@ -35,7 +35,10 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
           docker build -f server/Dockerfile -t "$image_prefix-api:$RELEASE_SHA" .
           docker build -f client/Dockerfile -t "$image_prefix-web:$RELEASE_SHA" .
+          docker build --target build -f server/Dockerfile -t "$image_prefix-migration:$RELEASE_SHA" .
+          docker push "$image_prefix-migration:$RELEASE_SHA"
           docker push "$image_prefix-api:$RELEASE_SHA"
           docker push "$image_prefix-web:$RELEASE_SHA"
           docker image inspect --format '{{index .RepoDigests 0}}' "$image_prefix-api:$RELEASE_SHA"
           docker image inspect --format '{{index .RepoDigests 0}}' "$image_prefix-web:$RELEASE_SHA"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$image_prefix-migration:$RELEASE_SHA"

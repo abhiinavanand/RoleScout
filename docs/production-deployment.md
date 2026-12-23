@@ -42,3 +42,13 @@ See the [private beta runbook](private-beta-runbook.md) for health checks, monit
 ## Open verification
 
 Image builds, TLS ingress, managed service restore, key rotation, worker monitoring and recovery must be exercised on the selected hosting platform. Configuration validation alone does not verify these operational controls.
+
+## Optional SSH deployment
+
+The **Deploy release** workflow is manual and requires a prepared Linux host. Configure GitHub environments `rolescout-staging` and `rolescout-production` with required reviewers and environment secrets `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS`. Pin the host key obtained through a trusted channel. Configure protections before dispatching. The SSH user needs Docker Compose, Bash, curl, flock and write access to its environment directory. Configure GHCR read access on the host if packages are private.
+
+Provision `/srv/rolescout/staging` and `/srv/rolescout/production` separately. Each needs a private `runtime.env` with its own database, Redis, authentication secret and HTTPS client URL. Configure a TLS reverse proxy to the loopback port 18080 for staging or 8080 for production. Keep databases, private storage and credentials isolated. Install an executable `backup-before-release` hook in each directory that creates and verifies off-host database and storage backups and exits nonzero on failure.
+
+Publish images from successful main CI first. Dispatch the workflow with the full main SHA and target environment. It resolves published images to digests, runs the backup hook and migration, then checks readiness. Paid discovery and AI remain disabled. The migration image contains trusted release tooling and must stay private to authorized operators.
+
+Rollback is not automatic after a schema migration unless the operator explicitly confirms the previous app is schema-compatible via `rollback_compatible`. Otherwise investigate the failed release and use a reviewed forward fix or the documented restore procedure. A first release has no previous application to restore. The host and its backup hook must be verified before using this workflow.
